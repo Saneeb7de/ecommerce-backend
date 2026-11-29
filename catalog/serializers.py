@@ -226,7 +226,8 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
-        fields = ['name', 'category', 'brand', 'short_description', 'description', 'primary_image', 'gallery_images', 'is_featured', 'is_published']
+        fields = ['name', 'category', 'brand', 'short_description', 'description', 'primary_image', 'gallery_images', 'is_featured', 'is_published', 'is_deleted']
+        validators = []
 
     def validate_gallery_images(self, value):
         """
@@ -243,6 +244,9 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, data):
+        if not self.instance and data.get('is_deleted'):
+            raise serializers.ValidationError({"is_deleted": "Cannot create a product with is_deleted=True."})
+        
         name = data.get('name')
         if name:
             slug = slugify(name)
@@ -255,6 +259,12 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
                 slug_qs = slug_qs.exclude(pk=self.instance.pk)
             if name_qs.exists() or slug_qs.exists():
                 raise serializers.ValidationError({"name": f"A product with the name '{name}' already exists."})
+
+        elif self.instance and data.get('is_deleted') is False:
+            # Restoring via PATCH without 'name' must still satisfy unique_active_product_name
+            if Product.objects.filter(name=self.instance.name, is_deleted=False).exclude(pk=self.instance.pk).exists():
+                raise serializers.ValidationError({"name": f"A product with the name '{self.instance.name}' already exists."})
+            
         # Enforce 3-photo rule even when gallery_images is omitted on POST
         if not self.instance:
             gallery = data.get('gallery_images')
