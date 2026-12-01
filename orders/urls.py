@@ -1,11 +1,10 @@
 from django.urls import path
 from .views import (
-    AdminDashboardMetricsView, AdminDashboardSalesChartView, AdminWalletTransactionListView, CheckoutPreviewView, OrderCreateListView, OrderDetailView, AdminCouponDetailView,
-    OrderCancelView, OrderInvoiceView, OrderTrackingView, OrderReturnRequestView, CustomerEligibleCouponsView,
-    RazorpayVerifyPaymentView, RazorpayRetryPaymentView, AdminCouponListCreateView,
-    AdminOrderListView, AdminOrderDetailView,AdminOrderStatusUpdateView, AdminReturnModerateView,
-    WalletBalanceView, WalletTransactionListView, WalletTopUpCreateOrderView, WalletTopUpVerifyView,
-    AdminReturnRequestListView, AdminReturnRequestDetailView
+    AdminDashboardMetricsView, AdminDashboardSalesChartView, AdminWalletTransactionListView, CheckoutPreviewView, OrderCreateListView, OrderDetailView,
+    OrderCancelView, OrderInvoiceView, OrderTrackingView, OrderReturnRequestView, RazorpayVerifyPaymentView,
+    RazorpayRetryPaymentView, AdminOrderListView, AdminOrderDetailView,AdminOrderStatusUpdateView,
+    AdminReturnModerateView, WalletBalanceView, WalletTransactionListView, WalletTopUpCreateOrderView,
+    WalletTopUpVerifyView, AdminReturnRequestListView, AdminReturnRequestDetailView
 )
 
 urlpatterns = [
@@ -25,9 +24,6 @@ urlpatterns = [
     path('wallet/transactions', WalletTransactionListView.as_view(), name='wallet-transactions'),
     path('wallet/topup/create-order', WalletTopUpCreateOrderView.as_view(), name='wallet-topup-create-order'),
     path('wallet/topup/verify', WalletTopUpVerifyView.as_view(), name='wallet-topup-verify'),
-    path('admin/coupons', AdminCouponListCreateView.as_view(), name='admin-coupon-list-create'),
-    path('admin/coupons/<int:pk>', AdminCouponDetailView.as_view(), name='admin-coupon-detail'),
-    path('promotions/coupons', CustomerEligibleCouponsView.as_view(), name='customer-eligible-coupons'),
     path('admin/returns', AdminReturnRequestListView.as_view(), name='admin-return-list'),
     path('admin/returns/<int:pk>', AdminReturnRequestDetailView.as_view(), name='admin-return-detail'),
         path('orders/<str:identifier>/invoice', OrderInvoiceView.as_view(), name='order-invoice'),

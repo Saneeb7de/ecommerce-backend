@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     'cart.apps.CartConfig',
     'orders.apps.OrdersConfig',
     'notifications.apps.NotificationsConfig',
+    'promotions.apps.PromotionsConfig'
 
 ]
 

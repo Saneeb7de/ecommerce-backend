@@ -27,4 +27,5 @@ urlpatterns = [
     # Cart & Wishlist Endpoints under /api/v1/
     path('api/v1/', include('cart.urls')),
     path('api/v1/', include('orders.urls')),
+    path('api/v1/', include('promotions.urls')),
 ]
