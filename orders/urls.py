@@ -1,7 +1,7 @@
 from django.urls import path
 from .views import (
-    AdminDashboardMetricsView, AdminDashboardSalesChartView, CheckoutPreviewView, OrderCreateListView, OrderDetailView,
-    OrderCancelView, OrderInvoiceView, OrderTrackingView, OrderReturnRequestView, RazorpayVerifyPaymentView,
+    CheckoutPreviewView, OrderCreateListView, OrderDetailView, OrderCancelView, OrderInvoiceView,
+    OrderTrackingView, OrderReturnRequestView, RazorpayVerifyPaymentView,
     RazorpayRetryPaymentView, AdminOrderListView, AdminOrderDetailView,AdminOrderStatusUpdateView,
     AdminReturnModerateView, AdminReturnRequestListView, AdminReturnRequestDetailView
 )
@@ -21,7 +21,5 @@ urlpatterns = [
     path('admin/returns/<int:pk>/status', AdminReturnModerateView.as_view(), name='admin-return-moderate'),
     path('admin/returns', AdminReturnRequestListView.as_view(), name='admin-return-list'),
     path('admin/returns/<int:pk>', AdminReturnRequestDetailView.as_view(), name='admin-return-detail'),
-    path('orders/<str:identifier>/invoice', OrderInvoiceView.as_view(), name='order-invoice'),
-    path('admin/dashboard/metrics', AdminDashboardMetricsView.as_view(), name='admin-dashboard-metrics'),
-    path('admin/dashboard/sales-chart', AdminDashboardSalesChartView.as_view(), name='admin-dashboard-sales-chart'),
+    path('orders/<str:identifier>/invoice', OrderInvoiceView.as_view(), name='order-invoice')
 ]

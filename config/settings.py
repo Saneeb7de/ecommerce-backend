@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     'notifications.apps.NotificationsConfig',
     'promotions.apps.PromotionsConfig',
     'wallet.apps.WalletConfig',
+    'analytics.apps.AnalyticsConfig',
 
 ]
 

@@ -1,6 +1,6 @@
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
-from .models import ReturnRequest, Order
+from orders.models import ReturnRequest, Order
 from .utils import invalidate_dashboard_cache
 
 
