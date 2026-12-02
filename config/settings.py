@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'promotions.apps.PromotionsConfig',
     'wallet.apps.WalletConfig',
     'analytics.apps.AnalyticsConfig',
+    'returns.apps.ReturnsConfig',
 
 ]
 

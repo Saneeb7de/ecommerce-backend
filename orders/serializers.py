@@ -1,12 +1,11 @@
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 from decimal import ROUND_HALF_UP, Decimal
-from django.utils import timezone
-from django.db import models
 
 from config import settings
 from users.models import Address
 from cart.models import Cart
-from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone, ReturnRequest, Wallet, WalletTransaction, Coupon, CouponUsage
+from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone, Wallet
 from .services import PricingEngine
 
 
@@ -38,12 +37,6 @@ class PaymentTransactionSerializer(serializers.ModelSerializer): # Audit log for
         ]
 
 
-class ReturnRequestSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ReturnRequest
-        exclude = ['order', 'user']
-        read_only_fields = ['id', 'status', 'admin_notes', 'created_at', 'reviewed_at']
-
 
 class OrderListSerializer(serializers.ModelSerializer): # Lightweight serializer for order history listing (Customer & Admin).
     grand_total = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
@@ -64,7 +57,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     items = OrderItemSnapshotSerializer(many=True, read_only=True)
     milestones = OrderTrackingMilestoneSerializer(many=True, read_only=True)
     payments = PaymentTransactionSerializer(many=True, read_only=True)
-    return_request = ReturnRequestSerializer(read_only=True)
+    return_request = serializers.SerializerMethodField()
     subtotal = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
     discount_amount = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
     shipping_fee = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)
@@ -86,6 +79,13 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'items', 'milestones', 'payments', 'return_request',
             'created_at', 'updated_at'
         ]
+
+    def get_return_request(self, obj):
+     from returns.serializers import ReturnRequestSerializer
+     try:
+         return ReturnRequestSerializer(obj.return_request).data
+     except ObjectDoesNotExist:
+         return None
 
 
 class CheckoutPreviewSerializer(serializers.Serializer):
@@ -148,78 +148,12 @@ class RazorpayPaymentVerifySerializer(serializers.Serializer): # Validates the 3
 class OrderCancelSerializer(serializers.Serializer): 
     reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
 
-class ReturnRequestCreateSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ReturnRequest
-        fields = ['return_type', 'reason_type', 'reason']
-
-    def validate_reason(self, value):
-        if not value or len(value.strip()) < 10:
-            raise serializers.ValidationError("Please provide a detailed explanation (minimum 10 characters).")
-
-        return value.strip()
-
 
 class AdminOrderStatusUpdateSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=Order.OrderStatus.choices)
     tracking_number = serializers.CharField(required=False, allow_blank=True, max_length=100)
     carrier_name = serializers.CharField(required=False, allow_blank=True, max_length=100)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=255)
-
-class AdminReturnModerateSerializer(serializers.Serializer):
-    status = serializers.ChoiceField(choices=[ReturnRequest.ReturnStatus.APPROVED, ReturnRequest.ReturnStatus.REJECTED])
-    admin_notes = serializers.CharField(required=False, allow_blank=True, max_length=500)
-    restock = serializers.BooleanField(required=False, default=None)
-
-
-
-
-class AdminReturnRequestListSerializer(serializers.ModelSerializer):
-    """Lightweight serializer for Admin Return Queue."""
-    order_id = serializers.IntegerField(source='order.id', read_only=True)
-    order_number = serializers.CharField(source='order.order_number', read_only=True)
-    customer_email = serializers.EmailField(source='user.email', read_only=True)
-    customer_name = serializers.CharField(source='user.name', read_only=True)
-    order_grand_total = serializers.DecimalField(source='order.grand_total', max_digits=12, decimal_places=2, coerce_to_string=True, read_only=True)
-    return_type_display = serializers.CharField(source='get_return_type_display', read_only=True)
-    reason_type_display = serializers.CharField(source='get_reason_type_display', read_only=True)
-
-    class Meta:
-        model = ReturnRequest
-        fields = [
-            'id', 'order_id', 'order_number', 'customer_email', 'customer_name',
-            'order_grand_total', 'return_type', 'return_type_display',
-            'reason_type', 'reason_type_display', 'status', 'created_at', 'reviewed_at'
-        ]
-
-
-class AdminReturnRequestDetailSerializer(serializers.ModelSerializer):
-    """Comprehensive serializer for Admin to inspect return claims with full order context."""
-    order_id = serializers.IntegerField(source='order.id', read_only=True)
-    order_number = serializers.CharField(source='order.order_number', read_only=True)
-    customer_email = serializers.EmailField(source='user.email', read_only=True)
-    customer_name = serializers.CharField(source='user.name', read_only=True)
-    recipient_phone = serializers.SerializerMethodField()
-    order = OrderDetailSerializer(read_only=True)
-    return_type_display = serializers.CharField(source='get_return_type_display', read_only=True)
-    reason_type_display = serializers.CharField(source='get_reason_type_display', read_only=True)
-
-    class Meta:
-        model = ReturnRequest
-        fields = [
-            'id', 'order_id', 'order_number', 'customer_email', 'customer_name', 'recipient_phone',
-            'return_type', 'return_type_display', 'reason_type', 'reason_type_display',
-            'reason', 'status', 'admin_notes', 'created_at', 'reviewed_at', 'order'
-        ]
-
-    def get_recipient_phone(self, obj):
-        # Safely extracts phone_number from the frozen shipping address snapshot
-        if obj.order and isinstance(obj.order.shipping_address_snapshot, dict):
-            return obj.order.shipping_address_snapshot.get('phone_number', '')
-        return ''
-
-
-
 
 class OrderInvoiceSerializer(serializers.ModelSerializer):
     invoice_number = serializers.SerializerMethodField()
@@ -277,5 +211,3 @@ class OrderInvoiceSerializer(serializers.ModelSerializer):
             "payment_status": obj.payment_status,
             "transaction_reference": successful_payment.razorpay_payment_id if successful_payment else "N/A"
         }
-
-    
