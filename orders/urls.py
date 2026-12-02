@@ -1,10 +1,9 @@
 from django.urls import path
 from .views import (
-    AdminDashboardMetricsView, AdminDashboardSalesChartView, AdminWalletTransactionListView, CheckoutPreviewView, OrderCreateListView, OrderDetailView,
+    AdminDashboardMetricsView, AdminDashboardSalesChartView, CheckoutPreviewView, OrderCreateListView, OrderDetailView,
     OrderCancelView, OrderInvoiceView, OrderTrackingView, OrderReturnRequestView, RazorpayVerifyPaymentView,
     RazorpayRetryPaymentView, AdminOrderListView, AdminOrderDetailView,AdminOrderStatusUpdateView,
-    AdminReturnModerateView, WalletBalanceView, WalletTransactionListView, WalletTopUpCreateOrderView,
-    WalletTopUpVerifyView, AdminReturnRequestListView, AdminReturnRequestDetailView
+    AdminReturnModerateView, AdminReturnRequestListView, AdminReturnRequestDetailView
 )
 
 urlpatterns = [
@@ -20,14 +19,9 @@ urlpatterns = [
     path('admin/orders/<int:pk>', AdminOrderDetailView.as_view(), name='admin-order-detail'),
     path('admin/orders/<int:pk>/status', AdminOrderStatusUpdateView.as_view(), name='admin-order-status-update'),
     path('admin/returns/<int:pk>/status', AdminReturnModerateView.as_view(), name='admin-return-moderate'),
-    path('wallet/balance', WalletBalanceView.as_view(), name='wallet-balance'),
-    path('wallet/transactions', WalletTransactionListView.as_view(), name='wallet-transactions'),
-    path('wallet/topup/create-order', WalletTopUpCreateOrderView.as_view(), name='wallet-topup-create-order'),
-    path('wallet/topup/verify', WalletTopUpVerifyView.as_view(), name='wallet-topup-verify'),
     path('admin/returns', AdminReturnRequestListView.as_view(), name='admin-return-list'),
     path('admin/returns/<int:pk>', AdminReturnRequestDetailView.as_view(), name='admin-return-detail'),
-        path('orders/<str:identifier>/invoice', OrderInvoiceView.as_view(), name='order-invoice'),
-    path('admin/wallet-transactions', AdminWalletTransactionListView.as_view(), name='admin-wallet-transactions-list'),
+    path('orders/<str:identifier>/invoice', OrderInvoiceView.as_view(), name='order-invoice'),
     path('admin/dashboard/metrics', AdminDashboardMetricsView.as_view(), name='admin-dashboard-metrics'),
     path('admin/dashboard/sales-chart', AdminDashboardSalesChartView.as_view(), name='admin-dashboard-sales-chart'),
 ]

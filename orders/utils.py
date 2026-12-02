@@ -1,4 +1,8 @@
 from django.core.cache import cache
+import razorpay
+from django.conf import settings
+
+razorpay_client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
 
 def invalidate_dashboard_cache():
     periods = ['all', 'today', '7d', '30d']
