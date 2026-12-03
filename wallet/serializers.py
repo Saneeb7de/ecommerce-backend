@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from orders.models import Wallet, WalletTransaction
+from .models import Wallet, WalletTransaction
 
 
 class WalletTransactionSerializer(serializers.ModelSerializer):

@@ -1,7 +1,7 @@
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from .models import User
-from orders.models import Wallet
+from wallet.models import Wallet
 from cart.models import Cart
 
 @receiver(post_save, sender=User)

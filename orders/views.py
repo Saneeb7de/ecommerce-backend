@@ -15,7 +15,8 @@ from users.permissions import IsAdmin, IsCustomer
 from catalog.models import Inventory, InventoryTransaction
 from catalog.utils import release_redis_stock
 from cart.models import Cart
-from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone, Wallet, WalletTransaction
+from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone
+from wallet.models import Wallet, WalletTransaction
 from promotions.models import Coupon, CouponUsage
 from .serializers import (
     CheckoutPreviewSerializer, OrderCreateSerializer, OrderDetailSerializer, OrderInvoiceSerializer, OrderListSerializer,

@@ -12,7 +12,8 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 from users.models import Address
-from orders.models import Order, Wallet, WalletTransaction
+from orders.models import Order
+from wallet.models import Wallet, WalletTransaction
 from django.urls import reverse
 
 
@@ -228,7 +229,7 @@ class PricingEngineTDDTestCase(TestCase):
         Verify that Wallet credit() adds balance and debit() deducts balance
         with double-entry audit records.
         """
-        from orders.models import Wallet, WalletTransaction
+        from wallet.models import Wallet, WalletTransaction
 
         wallet, _ = Wallet.objects.get_or_create(user=self.customer)
         self.assertEqual(wallet.balance, Decimal('0.00'))
@@ -248,7 +249,8 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 from users.models import Address
-from orders.models import Order, Wallet, WalletTransaction
+from wallet.models import Wallet, WalletTransaction
+
 
 
 @override_settings(ALLOWED_HOSTS=['*'])

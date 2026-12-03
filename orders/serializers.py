@@ -5,7 +5,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from config import settings
 from users.models import Address
 from cart.models import Cart
-from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone, Wallet
+from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone
+from wallet.models import Wallet
 from .services import PricingEngine
 
 

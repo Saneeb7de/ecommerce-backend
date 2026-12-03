@@ -10,7 +10,7 @@ from django.conf import settings
 from rest_framework.throttling import ScopedRateThrottle
 
 from notifications.utils import send_dynamic_email
-from orders.models import Wallet, WalletTransaction
+from .models import Wallet, WalletTransaction
 from users.pagination import StandardResultsSetPagination
 from users.permissions import IsAdmin, IsCustomer
 from wallet.serializers import AdminWalletTransactionSerializer, WalletBalanceSerializer, WalletTopUpCreateOrderSerializer, WalletTopUpVerifySerializer, WalletTransactionSerializer
