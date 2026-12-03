@@ -10,7 +10,8 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from catalog.models import Inventory
-from orders.models import Order, ReturnRequest
+from orders.models import Order
+from returns.models import ReturnRequest
 from users.models import User
 from users.permissions import IsAdmin
 

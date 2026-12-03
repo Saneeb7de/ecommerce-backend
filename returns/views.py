@@ -9,7 +9,8 @@ from analytics.utils import invalidate_dashboard_cache
 from catalog.models import Inventory, InventoryTransaction
 from catalog.utils import release_redis_stock
 from notifications.utils import send_dynamic_email
-from orders.models import Order, OrderTrackingMilestone, ReturnRequest
+from orders.models import Order, OrderTrackingMilestone
+from .models import ReturnRequest
 from wallet.models import Wallet, WalletTransaction
 from promotions.models import Coupon, CouponUsage
 from orders.utils import _order_lookup

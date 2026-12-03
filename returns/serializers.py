@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from orders.models import ReturnRequest
+from .models import ReturnRequest
 from orders.serializers import OrderDetailSerializer
 
 class ReturnRequestSerializer(serializers.ModelSerializer):
