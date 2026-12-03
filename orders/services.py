@@ -1,6 +1,6 @@
 from decimal import Decimal, ROUND_HALF_UP
 from rest_framework.exceptions import ValidationError
-from orders.models import Coupon
+from promotions.models import Coupon
 
 
 class PricingEngine:
@@ -68,10 +68,8 @@ class PricingEngine:
         applied_coupon = None
         if coupon_code:
             code = coupon_code.strip().upper()
-            from orders.models import Coupon
             db_coupon = Coupon.objects.filter(code=code, is_active=True).first()
             if db_coupon:
-                # 💡 Validate against database rules (min spend, date, per-user limits):
                 is_valid, error_msg = db_coupon.is_valid_for_cart(user or cart.user, subtotal)
                 if not is_valid:
                     raise ValidationError(error_msg)

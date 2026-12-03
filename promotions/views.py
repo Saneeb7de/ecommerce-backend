@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 
-from orders.models import Coupon
+from .models import Coupon
 from .serializers import AdminCouponDetailSerializer, CouponSerializer, CustomerCouponSerializer
 from users.pagination import StandardResultsSetPagination
 from users.permissions import IsAdmin, IsCustomer

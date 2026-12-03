@@ -4,7 +4,7 @@ from django.db import models
 from django.utils import timezone
 from rest_framework import serializers
 
-from orders.models import Coupon, CouponUsage
+from .models import Coupon, CouponUsage
 
 class CouponSerializer(serializers.ModelSerializer):
     discount_value = serializers.DecimalField(max_digits=12, decimal_places=2, coerce_to_string=True)

@@ -7,8 +7,6 @@ from rest_framework.exceptions import ValidationError
 from users.models import User
 from catalog.models import Category, Product, ProductVariant, Inventory
 from cart.models import Cart, CartItem
-# ⚠️ This import will FAIL initially because orders/services.py does NOT exist yet!
-# That is the intentional, textbook "RED" stage of TDD.
 from orders.services import PricingEngine
 from django.test import override_settings
 from rest_framework import status
@@ -73,7 +71,7 @@ class PricingEngineTDDTestCase(TestCase):
         self.cart = Cart.objects.get_or_create(user=self.customer)[0]
 
         # 5. Test coupon in DB
-        from orders.models import Coupon
+        from promotions.models import Coupon
         self.coupon_welcome10 = Coupon.objects.create(
         code='WELCOME10',
         discount_type='PERCENTAGE',
@@ -201,7 +199,7 @@ class PricingEngineTDDTestCase(TestCase):
         Verify that a dynamic Coupon created in the database is correctly
         applied by PricingEngine.
         """
-        from orders.models import Coupon
+        from promotions.models import Coupon
         from django.utils import timezone
         import datetime
 
