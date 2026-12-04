@@ -30,14 +30,14 @@ class CouponSerializer(serializers.ModelSerializer):
         return cleaned
 
     def validate(self, attrs):
-        start_date = attrs.get('start_date') or (self.instance.start_date if self.instance else timezone.now())
-        end_date = attrs.get('end_date') or (self.instance.end_date if self.instance else None)
+        start_date = attrs['start_date'] if 'start_date' in attrs else (self.instance.start_date if self.instance else timezone.now())
+        end_date = attrs['end_date'] if 'end_date' in attrs else (self.instance.end_date if self.instance else None)
 
         if end_date and start_date and end_date <= start_date:
             raise serializers.ValidationError({"end_date": "Coupon end date must be strictly after the start date."})
 
-        discount_type = attrs.get('discount_type') or (self.instance.discount_type if self.instance else Coupon.DiscountType.PERCENTAGE)
-        discount_value = attrs.get('discount_value') or (self.instance.discount_value if self.instance else None)
+        discount_type = attrs['discount_type'] if 'discount_type' in attrs else (self.instance.discount_type if self.instance else Coupon.DiscountType.PERCENTAGE)
+        discount_value = attrs['discount_value'] if 'discount_value' in attrs else (self.instance.discount_value if self.instance else None)
 
         if discount_value is not None:
             if discount_value <= Decimal('0.00'):

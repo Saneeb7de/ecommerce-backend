@@ -126,12 +126,14 @@ class OrderCreateSerializer(serializers.Serializer):
 
         payment_method = attrs.get('payment_method')
 
-        # COD Threshold Rule
         if payment_method == Order.PaymentMethod.COD and not pricing['is_cod_eligible']:
             raise serializers.ValidationError(
                 {"payment_method": f"Cash on Delivery is unavailable for orders exceeding ₹{PricingEngine.COD_MAX_LIMIT}."}
             )
-        # Store Wallet Balance Rule
+
+        if payment_method == Order.PaymentMethod.RAZORPAY and Decimal('0.00') < pricing['grand_total'] < Decimal('1.00'):
+            raise serializers.ValidationError({"payment_method": "Razorpay requires minimum payable amount of ₹1.00."})
+        
         if payment_method == Order.PaymentMethod.WALLET:
             wallet, _ = Wallet.objects.get_or_create(user=user)
             if wallet.balance < pricing['grand_total']:

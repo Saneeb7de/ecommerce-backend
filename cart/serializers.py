@@ -172,7 +172,7 @@ class WishlistToggleSerializer(serializers.Serializer):
             raise serializers.ValidationError({"product_id": "'product_id' is required"})
 
         try:
-            product = Product.objects.get(pk=product_id, is_deleted=False)
+            product = Product.objects.get(pk=product_id)
         except Product.DoesNotExist:
             raise serializers.ValidationError({"product_id": f"Product with id '{product_id}' does not exist."})
 

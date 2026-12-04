@@ -52,8 +52,10 @@ class AdminDashboardMetricsView(APIView):
             date_filter = models.Q(created_at__gte=now - timedelta(days=30))
             
 
-        valid_orders = Order.objects.filter(date_filter).exclude(status=Order.OrderStatus.CANCELLED).exclude(
-            payment_status=Order.PaymentStatus.FAILED
+        valid_orders = (
+            Order.objects.filter(date_filter)
+            .exclude(status__in=[Order.OrderStatus.CANCELLED, Order.OrderStatus.RETURNED])
+            .exclude(payment_status__in=[Order.PaymentStatus.FAILED, Order.PaymentStatus.REFUNDED])
         )
 
         booked_sales_agg = valid_orders.aggregate(total=models.Sum('grand_total'))
@@ -72,6 +74,7 @@ class AdminDashboardMetricsView(APIView):
         ).count()
         delivered_orders = scoped_orders.filter(status=Order.OrderStatus.DELIVERED).count()
         cancelled_orders = scoped_orders.filter(status=Order.OrderStatus.CANCELLED).count()
+        returned_orders = scoped_orders.filter(status=Order.OrderStatus.RETURNED).count()
 
         total_customers = User.objects.filter(role=User.Role.CUSTOMER).count()
         active_customers = User.objects.filter(role=User.Role.CUSTOMER, is_active=True).count()
@@ -102,7 +105,8 @@ class AdminDashboardMetricsView(APIView):
                     "pending_orders": pending_orders,
                     "in_transit_orders": in_transit_orders,
                     "delivered_orders": delivered_orders,
-                    "cancelled_orders": cancelled_orders
+                    "cancelled_orders": cancelled_orders,
+                    "returned_orders": returned_orders,
                 },
                 "customers": {
                     "total_customers": total_customers,
@@ -149,8 +153,9 @@ class AdminDashboardSalesChartView(APIView):
 
         now = timezone.now()
 
-        valid_orders = Order.objects.exclude(status=Order.OrderStatus.CANCELLED).exclude(
-            payment_status=Order.PaymentStatus.FAILED
+        valid_orders = (
+            Order.objects.exclude(status__in=[Order.OrderStatus.CANCELLED, Order.OrderStatus.RETURNED])
+            .exclude(payment_status__in=[Order.PaymentStatus.FAILED, Order.PaymentStatus.REFUNDED])
         )
 
         chart_data = []

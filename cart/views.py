@@ -198,7 +198,12 @@ class WishlistListView(APIView):
     permission_classes = [IsCustomer]
 
     def get(self, request):
-        wishlist_items = Wishlist.objects.filter(user=request.user).select_related('product__category').prefetch_related('product__variants__inventory').order_by('-created_at')
+        wishlist_items = Wishlist.objects.filter(
+            user=request.user,
+            product__is_deleted=False,
+            product__is_published=True,
+            product__category__is_active=True,
+        ).select_related('product__category').prefetch_related('product__variants__inventory').order_by('-created_at')
         serializer = WishlistItemSerializer(wishlist_items, many=True)
         return Response(
             {
@@ -240,7 +245,7 @@ class WishlistToggleView(APIView):
                 status=status.HTTP_200_OK
             )
         else:
-            if not product.is_published or not product.category.is_active:
+            if product.is_deleted or not product.is_published or not product.category.is_active:
                 return Response(
                     {"success": False, "message": "This product is currently unavailable."},
                     status=status.HTTP_400_BAD_REQUEST

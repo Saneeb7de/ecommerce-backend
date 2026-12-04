@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.db import models, transaction
 from django.utils import timezone
 from rest_framework import status
@@ -60,13 +62,14 @@ class AdminReturnModerateView(APIView):
             if new_status == ReturnRequest.ReturnStatus.APPROVED:
 
                 if return_request.return_type == ReturnRequest.ReturnType.REFUND:
-                    wallet, _ = Wallet.objects.select_for_update().get_or_create(user=order.user)
-                    wallet.credit(
-                        amount=order.grand_total,
-                        source=WalletTransaction.TransactionSource.ORDER_REFUND,
-                        reference_id=order.order_number,
-                        description=f"Refund approved for return on order {order.order_number}"
-                    )
+                    if order.grand_total > Decimal('0.00'):
+                        wallet, _ = Wallet.objects.select_for_update().get_or_create(user=order.user)
+                        wallet.credit(
+                            amount=order.grand_total,
+                            source=WalletTransaction.TransactionSource.ORDER_REFUND,
+                            reference_id=order.order_number,
+                            description=f"Refund approved for return on order {order.order_number}"
+                        )
                     order.payment_status = Order.PaymentStatus.REFUNDED
                     order.save(update_fields=['payment_status'])
 

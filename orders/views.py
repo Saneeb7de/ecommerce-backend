@@ -9,6 +9,7 @@ from django.utils import timezone
 from django.db import models
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.throttling import ScopedRateThrottle
+from decimal import Decimal
 
 from analytics.utils import invalidate_dashboard_cache
 from users.permissions import IsAdmin, IsCustomer
@@ -99,8 +100,10 @@ class OrderCreateListView(APIView):
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
+            is_zero_total = (pricing['grand_total'] == Decimal('0.00'))
+
             wallet_to_debit = None
-            if payment_method == Order.PaymentMethod.WALLET:
+            if payment_method == Order.PaymentMethod.WALLET and not is_zero_total:
                 wallet_to_debit = Wallet.objects.select_for_update().get(user=request.user)
                 if wallet_to_debit.balance < pricing['grand_total']:
                     return Response(
@@ -132,8 +135,9 @@ class OrderCreateListView(APIView):
                 if not is_valid:
                     return Response({"success": False, "message": coupon_err}, status=status.HTTP_400_BAD_REQUEST)
 
-            initial_status = Order.OrderStatus.CONFIRMED if payment_method == Order.PaymentMethod.WALLET else Order.OrderStatus.PENDING
-            initial_payment_status = Order.PaymentStatus.COMPLETED if payment_method == Order.PaymentMethod.WALLET else Order.PaymentStatus.PENDING 
+            is_settled_immediately = is_zero_total or (payment_method == Order.PaymentMethod.WALLET)
+            initial_status = Order.OrderStatus.CONFIRMED if is_settled_immediately else Order.OrderStatus.PENDING
+            initial_payment_status = Order.PaymentStatus.COMPLETED if is_settled_immediately else Order.PaymentStatus.PENDING 
 
             order = Order.objects.create(
                 user=request.user,
@@ -185,7 +189,7 @@ class OrderCreateListView(APIView):
 
             cart.items.all().delete()
 
-            if payment_method == Order.PaymentMethod.WALLET:
+            if payment_method == Order.PaymentMethod.WALLET and not is_zero_total:
                 wallet_to_debit.debit(
                     amount=pricing['grand_total'],
                     source=WalletTransaction.TransactionSource.ORDER_PAYMENT,
@@ -204,6 +208,12 @@ class OrderCreateListView(APIView):
                     status=Order.OrderStatus.CONFIRMED,
                     notes="Payment confirmed via Wallet."
                 )
+            elif is_zero_total:
+                OrderTrackingMilestone.objects.create(
+                    order=order,
+                    status=Order.OrderStatus.CONFIRMED,
+                    notes="Order confirmed (100% discount applied)."
+                )
             else:
                 OrderTrackingMilestone.objects.create(
                     order=order,
@@ -211,7 +221,7 @@ class OrderCreateListView(APIView):
                     notes="Order placed successfully."
                 )
 
-        if payment_method in [Order.PaymentMethod.COD, Order.PaymentMethod.WALLET]:
+        if is_zero_total or payment_method in [Order.PaymentMethod.COD, Order.PaymentMethod.WALLET]:
             send_dynamic_email(
                 recipient_email=order.user.email,
                 template_key='ORDER_CONFIRMATION',
@@ -346,15 +356,17 @@ class OrderCancelView(APIView):
 
             refund_issued = False
             if order.payment_status == Order.PaymentStatus.COMPLETED:
-                wallet, _ = Wallet.objects.select_for_update().get_or_create(user=request.user)
-                wallet.credit(
-                    amount=order.grand_total,
-                    source=WalletTransaction.TransactionSource.ORDER_REFUND,
-                    reference_id=order.order_number,
-                    description=f"Automated refund for cancelled order {order.order_number}"
-                )
+                if order.grand_total > Decimal('0.00'):
+                    wallet, _ = Wallet.objects.select_for_update().get_or_create(user=request.user)
+                    wallet.credit(
+                        amount=order.grand_total,
+                        source=WalletTransaction.TransactionSource.ORDER_REFUND,
+                        reference_id=order.order_number,
+                        description=f"Automated refund for cancelled order {order.order_number}"
+                    )
+                    refund_issued = True
                 order.payment_status = Order.PaymentStatus.REFUNDED
-                refund_issued = True
+
             elif order.payment_status == Order.PaymentStatus.PENDING:
                 order.payment_status = Order.PaymentStatus.FAILED
 
@@ -597,6 +609,12 @@ class RazorpayRetryPaymentView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        if order.grand_total < Decimal('1.00'):
+            return Response(
+                {"success": False, "message": "Razorpay retry is unavailable for amounts under ₹1.00."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         try:
             razorpay_order = razorpay_client.order.create({
                 "amount": int(order.grand_total * 100),  # paise
@@ -715,6 +733,14 @@ class AdminOrderStatusUpdateView(APIView):
                 Order.objects.select_for_update().select_related('user'),
                 id=pk
             )
+            if order.status == Order.OrderStatus.RETURN_REQUESTED or new_status == Order.OrderStatus.RETURN_REQUESTED:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Return status transitions must go through the Return Request & Moderation flow."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             if not order.can_transition_to(new_status):
                 return Response(
                     {
@@ -771,14 +797,16 @@ class AdminOrderStatusUpdateView(APIView):
                 )
             if new_status == Order.OrderStatus.CANCELLED:
                 if order.payment_status == Order.PaymentStatus.COMPLETED:
-                    wallet, _ = Wallet.objects.select_for_update().get_or_create(user=order.user)
-                    wallet.credit(
-                        amount=order.grand_total,
-                        source=WalletTransaction.TransactionSource.ORDER_REFUND,
-                        reference_id=order.order_number,
-                        description=f"Automated refund for order {order.order_number} cancelled by admin"
-                    )
+                    if order.grand_total > Decimal('0.00'):
+                        wallet, _ = Wallet.objects.select_for_update().get_or_create(user=order.user)
+                        wallet.credit(
+                            amount=order.grand_total,
+                            source=WalletTransaction.TransactionSource.ORDER_REFUND,
+                            reference_id=order.order_number,
+                            description=f"Automated refund for order {order.order_number} cancelled by admin"
+                        )
                     order.payment_status = Order.PaymentStatus.REFUNDED
+
                 elif order.payment_status == Order.PaymentStatus.PENDING:
                     order.payment_status = Order.PaymentStatus.FAILED
                 order.cancellation_reason = notes or "Cancelled by administrator"
@@ -859,6 +887,21 @@ class OrderInvoiceView(APIView):
             order = get_object_or_404(queryset, **_order_lookup(identifier))
         else:
             order = get_object_or_404(queryset, order_number=identifier)
+
+        if order.status == Order.OrderStatus.CANCELLED:
+            return Response(
+                {"success": False, "message": "Tax invoice is not available for cancelled orders."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if order.payment_method == Order.PaymentMethod.RAZORPAY and order.payment_status in [
+            Order.PaymentStatus.PENDING,
+            Order.PaymentStatus.FAILED,
+        ]:
+            return Response(
+                {"success": False, "message": "Tax invoice will be available after payment is completed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         
         serializer = OrderInvoiceSerializer(order)
         return Response(
