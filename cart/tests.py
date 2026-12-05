@@ -304,3 +304,101 @@ class WishlistAPITestCase(APITestCase):
         url = reverse('cart-detail')
         response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+from django.core.cache import cache
+from django.test import override_settings
+
+
+@override_settings(ALLOWED_HOSTS=['*'])
+class WishlistSoftDeleteRegressionAPITestCase(APITestCase):
+    """
+    Bug #4 regression tests:
+    - GET /api/v1/wishlist hides soft-deleted, unpublished, and inactive-category products
+    - POST /api/v1/wishlist/toggle removes an existing soft-deleted bookmark (200 OK),
+      while blocking re-adding a soft-deleted product (400 Bad Request)
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.customer = User.objects.create_user(
+            email='wishlist.reg@example.com',
+            name='Wishlist Reg',
+            password='Password123!',
+            role=User.Role.CUSTOMER,
+            is_verified=True,
+        )
+        self.active_category = Category.objects.create(name='Active Cat', is_active=True)
+        self.inactive_category = Category.objects.create(name='Inactive Cat', is_active=False)
+
+        self.active_product = Product.objects.create(
+            category=self.active_category,
+            name='Active Headphones',
+            brand='SoundReg',
+            primary_image='https://example.com/active.jpg',
+            gallery_images=['https://example.com/a1.jpg'],
+            is_published=True,
+            is_deleted=False,
+        )
+        self.deleted_product = Product.objects.create(
+            category=self.active_category,
+            name='Deleted Headphones',
+            brand='SoundReg',
+            primary_image='https://example.com/deleted.jpg',
+            gallery_images=['https://example.com/d1.jpg'],
+            is_published=True,
+            is_deleted=True,
+        )
+        self.unpublished_product = Product.objects.create(
+            category=self.active_category,
+            name='Unpublished Headphones',
+            brand='SoundReg',
+            primary_image='https://example.com/unpub.jpg',
+            gallery_images=['https://example.com/u1.jpg'],
+            is_published=False,
+            is_deleted=False,
+        )
+        self.inactive_cat_product = Product.objects.create(
+            category=self.inactive_category,
+            name='Hidden Cat Headphones',
+            brand='SoundReg',
+            primary_image='https://example.com/inact.jpg',
+            gallery_images=['https://example.com/i1.jpg'],
+            is_published=True,
+            is_deleted=False,
+        )
+
+    def test_wishlist_list_hides_soft_deleted_unpublished_and_inactive_category_products(self):
+        Wishlist.objects.create(user=self.customer, product=self.active_product)
+        Wishlist.objects.create(user=self.customer, product=self.deleted_product)
+        Wishlist.objects.create(user=self.customer, product=self.unpublished_product)
+        Wishlist.objects.create(user=self.customer, product=self.inactive_cat_product)
+
+        self.client.force_authenticate(user=self.customer)
+        res = self.client.get(reverse('wishlist-list'))
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['count'], 1)
+        self.assertEqual(len(res.data['data']), 1)
+        self.assertEqual(res.data['data'][0]['product_id'], self.active_product.id)
+
+    def test_wishlist_toggle_removes_soft_deleted_bookmark_but_blocks_adding_deleted(self):
+        # Product was bookmarked while active, then soft-deleted by an admin
+        Wishlist.objects.create(user=self.customer, product=self.active_product)
+        self.active_product.is_deleted = True
+        self.active_product.save(update_fields=['is_deleted'])
+
+        self.client.force_authenticate(user=self.customer)
+        toggle_url = reverse('wishlist-toggle')
+
+        # Existing bookmark can still be removed
+        res_remove = self.client.post(toggle_url, {'product_id': self.active_product.id}, format='json')
+        self.assertEqual(res_remove.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_remove.data['action'], 'removed')
+        self.assertFalse(res_remove.data['is_wishlisted'])
+        self.assertFalse(Wishlist.objects.filter(user=self.customer, product=self.active_product).exists())
+
+        # Re-adding a soft-deleted product is blocked
+        res_readd = self.client.post(toggle_url, {'product_id': self.active_product.id}, format='json')
+        self.assertEqual(res_readd.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(Wishlist.objects.filter(user=self.customer, product=self.active_product).exists())

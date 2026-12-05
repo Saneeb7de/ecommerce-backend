@@ -372,3 +372,266 @@ class OrderWalletLifecycleAPITestCase(APITestCase):
         # Verify Stock was restored from 18 -> 20
         self.inventory.refresh_from_db()
         self.assertEqual(self.inventory.quantity, 20)
+
+from unittest.mock import patch
+from django.core.cache import cache
+from promotions.models import Coupon
+
+
+@override_settings(ALLOWED_HOSTS=['*'])
+class OrderRegressionAPITestCase(APITestCase):
+    """
+    Regression tests for:
+    - Bug #2: Razorpay < ₹1.00 rejection and ₹0.00 checkout/cancellation zero-rupee guards
+    - Bug #3: Invoice generation blocked for CANCELLED and unpaid RAZORPAY orders
+    - Bug #5: Admin status update blocked from bypassing Return Request flow
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(
+            email='orders.reg.admin@example.com',
+            name='Orders Reg Admin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+            is_verified=True,
+        )
+        self.customer = User.objects.create_user(
+            email='orders.reg.customer@example.com',
+            name='Orders Reg Customer',
+            password='Password123!',
+            role=User.Role.CUSTOMER,
+            is_verified=True,
+        )
+        self.address = Address.objects.create(
+            user=self.customer,
+            recipient_name='Orders Reg Customer',
+            phone_number='9876543210',
+            street_address='42 Regression Ave',
+            city='Bengaluru',
+            state='Karnataka',
+            postal_code='560001',
+            country='IN',
+            is_default=True,
+        )
+        self.wallet = Wallet.objects.get_or_create(user=self.customer)[0]
+
+        self.category = Category.objects.create(name='Reg Electronics', is_active=True)
+        self.product = Product.objects.create(
+            category=self.category,
+            name='Reg Wireless Speaker',
+            brand='SoundTest',
+            description='Regression test product.',
+            primary_image='https://example.com/speaker.jpg',
+            gallery_images=['https://example.com/s1.jpg'],
+            is_published=True,
+        )
+        self.variant = ProductVariant.objects.create(
+            product=self.product,
+            sku='REG-SPK-1',
+            variant_name='Black',
+            regular_price=Decimal('500.00'),
+            sale_price=Decimal('500.00'),
+            is_active=True,
+        )
+        self.inventory = Inventory.objects.create(
+            variant=self.variant,
+            quantity=20,
+            reserved_quantity=0,
+        )
+        self.cart = Cart.objects.get_or_create(user=self.customer)[0]
+        # 2 × ₹500 = ₹1,000 subtotal -> qualifies for free shipping (shipping_fee = ₹0.00)
+        CartItem.objects.create(cart=self.cart, variant=self.variant, quantity=2)
+
+    def _create_order(
+        self,
+        *,
+        order_status=Order.OrderStatus.PENDING,
+        payment_method=Order.PaymentMethod.COD,
+        payment_status=Order.PaymentStatus.PENDING,
+    ):
+        return Order.objects.create(
+            user=self.customer,
+            status=order_status,
+            payment_method=payment_method,
+            payment_status=payment_status,
+            subtotal=Decimal('1000.00'),
+            grand_total=Decimal('1180.00'),
+            shipping_address_snapshot={
+                'recipient_name': 'Orders Reg Customer',
+                'phone_number': '9876543210',
+                'street_address': '42 Regression Ave',
+                'city': 'Bengaluru',
+                'state': 'Karnataka',
+                'postal_code': '560001',
+                'country': 'IN',
+            },
+        )
+
+    def test_razorpay_under_one_rupee_rejected_and_zero_total_checkout_guarded(self):
+        self.client.force_authenticate(user=self.customer)
+        create_url = reverse('order-create-list')
+
+        # Coupon leaving ₹0.50 taxable + ₹0.09 GST = ₹0.59 (< ₹1.00 Razorpay minimum)
+        Coupon.objects.create(
+            code='UNDER1',
+            discount_type=Coupon.DiscountType.FLAT,
+            discount_value=Decimal('999.50'),
+            end_date=timezone.now() + timedelta(days=7),
+            is_active=True,
+        )
+        res_under_one = self.client.post(
+            create_url,
+            {
+                'address_id': self.address.id,
+                'payment_method': Order.PaymentMethod.RAZORPAY,
+                'coupon_code': 'UNDER1',
+            },
+            format='json',
+        )
+        self.assertEqual(res_under_one.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('payment_method', res_under_one.data['errors'])
+        self.assertEqual(Order.objects.count(), 0)
+
+        # 100% discount coupon -> grand_total = ₹0.00 auto-confirms without calling Razorpay
+        Coupon.objects.create(
+            code='FREE100',
+            discount_type=Coupon.DiscountType.PERCENTAGE,
+            discount_value=Decimal('100.00'),
+            end_date=timezone.now() + timedelta(days=7),
+            is_active=True,
+        )
+        with patch('orders.views.razorpay_client.order.create') as mock_rzp_create:
+            res_zero_rzp = self.client.post(
+                create_url,
+                {
+                    'address_id': self.address.id,
+                    'payment_method': Order.PaymentMethod.RAZORPAY,
+                    'coupon_code': 'FREE100',
+                },
+                format='json',
+            )
+
+        self.assertEqual(res_zero_rzp.status_code, status.HTTP_201_CREATED)
+        mock_rzp_create.assert_not_called()
+
+        zero_order = Order.objects.get(order_number=res_zero_rzp.data['data']['order_number'])
+        self.assertEqual(zero_order.grand_total, Decimal('0.00'))
+        self.assertEqual(zero_order.status, Order.OrderStatus.CONFIRMED)
+        self.assertEqual(zero_order.payment_status, Order.PaymentStatus.COMPLETED)
+
+        # Cancelling a ₹0.00 order must not create a zero-rupee wallet credit transaction
+        res_cancel = self.client.post(
+            reverse('order-cancel', kwargs={'identifier': zero_order.order_number}),
+            {'reason': 'No longer needed'},
+            format='json',
+        )
+        self.assertEqual(res_cancel.status_code, status.HTTP_200_OK)
+        zero_order.refresh_from_db()
+        self.assertEqual(zero_order.status, Order.OrderStatus.CANCELLED)
+        self.assertEqual(zero_order.payment_status, Order.PaymentStatus.REFUNDED)
+        self.assertEqual(WalletTransaction.objects.filter(wallet=self.wallet).count(), 0)
+
+        # ₹0.00 WALLET checkout with ₹0 wallet balance must skip wallet.debit(0)
+        CartItem.objects.create(cart=self.cart, variant=self.variant, quantity=2)
+        Coupon.objects.create(
+            code='FREEWALLET',
+            discount_type=Coupon.DiscountType.PERCENTAGE,
+            discount_value=Decimal('100.00'),
+            end_date=timezone.now() + timedelta(days=7),
+            is_active=True,
+        )
+        res_zero_wallet = self.client.post(
+            create_url,
+            {
+                'address_id': self.address.id,
+                'payment_method': Order.PaymentMethod.WALLET,
+                'coupon_code': 'FREEWALLET',
+            },
+            format='json',
+        )
+        self.assertEqual(res_zero_wallet.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(WalletTransaction.objects.filter(wallet=self.wallet).count(), 0)
+
+    def test_invoice_blocked_for_cancelled_and_unpaid_razorpay_orders(self):
+        self.client.force_authenticate(user=self.customer)
+
+        cancelled_order = self._create_order(
+            order_status=Order.OrderStatus.CANCELLED,
+            payment_method=Order.PaymentMethod.COD,
+            payment_status=Order.PaymentStatus.FAILED,
+        )
+        rzp_pending = self._create_order(
+            order_status=Order.OrderStatus.PENDING,
+            payment_method=Order.PaymentMethod.RAZORPAY,
+            payment_status=Order.PaymentStatus.PENDING,
+        )
+        rzp_failed = self._create_order(
+            order_status=Order.OrderStatus.PENDING,
+            payment_method=Order.PaymentMethod.RAZORPAY,
+            payment_status=Order.PaymentStatus.FAILED,
+        )
+        rzp_paid = self._create_order(
+            order_status=Order.OrderStatus.CONFIRMED,
+            payment_method=Order.PaymentMethod.RAZORPAY,
+            payment_status=Order.PaymentStatus.COMPLETED,
+        )
+        cod_pending = self._create_order(
+            order_status=Order.OrderStatus.PENDING,
+            payment_method=Order.PaymentMethod.COD,
+            payment_status=Order.PaymentStatus.PENDING,
+        )
+
+        self.assertEqual(
+            self.client.get(reverse('order-invoice', kwargs={'identifier': cancelled_order.order_number})).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(reverse('order-invoice', kwargs={'identifier': rzp_pending.order_number})).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(reverse('order-invoice', kwargs={'identifier': rzp_failed.order_number})).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        res_paid = self.client.get(reverse('order-invoice', kwargs={'identifier': rzp_paid.order_number}))
+        self.assertEqual(res_paid.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_paid.data['success'])
+
+        res_cod = self.client.get(reverse('order-invoice', kwargs={'identifier': cod_pending.order_number}))
+        self.assertEqual(res_cod.status_code, status.HTTP_200_OK)
+
+    def test_admin_cannot_bypass_return_flow_via_status_update(self):
+        self.client.force_authenticate(user=self.admin)
+
+        delivered_order = self._create_order(
+            order_status=Order.OrderStatus.DELIVERED,
+            payment_method=Order.PaymentMethod.COD,
+            payment_status=Order.PaymentStatus.COMPLETED,
+        )
+        return_requested_order = self._create_order(
+            order_status=Order.OrderStatus.RETURN_REQUESTED,
+            payment_method=Order.PaymentMethod.COD,
+            payment_status=Order.PaymentStatus.COMPLETED,
+        )
+
+        # Admin cannot transition into RETURN_REQUESTED manually
+        res_to_return_req = self.client.patch(
+            reverse('admin-order-status-update', kwargs={'pk': delivered_order.pk}),
+            {'status': Order.OrderStatus.RETURN_REQUESTED},
+            format='json',
+        )
+        self.assertEqual(res_to_return_req.status_code, status.HTTP_400_BAD_REQUEST)
+        delivered_order.refresh_from_db()
+        self.assertEqual(delivered_order.status, Order.OrderStatus.DELIVERED)
+
+        # Admin cannot transition out of RETURN_REQUESTED manually (must use ReturnRequest moderation)
+        res_from_return_req = self.client.patch(
+            reverse('admin-order-status-update', kwargs={'pk': return_requested_order.pk}),
+            {'status': Order.OrderStatus.RETURNED},
+            format='json',
+        )
+        self.assertEqual(res_from_return_req.status_code, status.HTTP_400_BAD_REQUEST)
+        return_requested_order.refresh_from_db()
+        self.assertEqual(return_requested_order.status, Order.OrderStatus.RETURN_REQUESTED)
