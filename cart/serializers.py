@@ -25,13 +25,14 @@ class CartItemSerializer(serializers.ModelSerializer):
     line_subtotal = serializers.SerializerMethodField()
     is_in_stock = serializers.SerializerMethodField()
     available_stock = serializers.SerializerMethodField()
+    is_available = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = CartItem
         fields = [
             'id', 'variant_id', 'sku', 'variant_name', 'attributes',
             'product_id', 'product_name', 'product_slug', 'primary_image',
-            'unit_price', 'quantity', 'line_subtotal', 'is_in_stock', 'available_stock'
+            'unit_price', 'quantity', 'line_subtotal', 'is_available', 'is_in_stock', 'available_stock'
         ]
         read_only_fields = ['id', 'unit_price', 'line_subtotal', 'is_in_stock', 'available_stock']
 
@@ -45,6 +46,8 @@ class CartItemSerializer(serializers.ModelSerializer):
         return obj.is_in_stock
 
     def get_available_stock(self, obj):
+        if not obj.is_available:
+            return 0
         if hasattr(obj.variant, 'inventory'):
             return obj.variant.inventory.available_quantity
         return 0

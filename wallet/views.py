@@ -66,6 +66,13 @@ class WalletTopUpCreateOrderView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        wallet, _ = Wallet.objects.get_or_create(user=request.user)
+        if not wallet.is_active:
+            return Response(
+                {"success": False, "message": "Your wallet is currently inactive and cannot be topped up."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         amount = serializer.validated_data['amount']
         receipt = f"WAL-{request.user.id}-{int(timezone.now().timestamp())}"
 

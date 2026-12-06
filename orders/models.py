@@ -1,5 +1,6 @@
 from django.db import models
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
@@ -81,7 +82,7 @@ class Order(models.Model):
 
     class Meta:
         db_table = 'orders'
-        ordering = ['-created_at']  # Latest-first ordering
+        ordering = ['-created_at']
         verbose_name = 'Order'
         verbose_name_plural = 'Orders'
 
@@ -89,18 +90,20 @@ class Order(models.Model):
         return f"{self.order_number} ({self.user.email}) - {self.status}"
 
     @property
-    def is_cancellable(self):  # 👈 added underscore
-        """Customers can cancel only before dispatch."""
+    def is_cancellable(self):
         return self.status in [self.OrderStatus.PENDING, self.OrderStatus.CONFIRMED]
+    
     @property
     def is_returnable(self):
-        """Delivered orders can be returned within 7 days"""
         if self.status != self.OrderStatus.DELIVERED:
             return False
-        delta = timezone.now() - self.updated_at
-        return delta.days <= 7
+        delivered_milestone = (
+            self.milestones.filter(status=self.OrderStatus.DELIVERED).order_by('timestamp').first()
+        )
+        delivered_at = delivered_milestone.timestamp if delivered_milestone else self.updated_at
+        return (timezone.now() - delivered_at <= timedelta(days=7))
+    
     def can_transition_to(self, new_status):
-        """Validates if status change adheres to the state machine."""
         allowed = self.PERMITTED_STATUS_TRANSITIONS.get(self.status, [])
         return new_status in allowed
 

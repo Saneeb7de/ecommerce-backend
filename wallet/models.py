@@ -46,6 +46,8 @@ class Wallet(models.Model):
         """Atomically debits money from wallet to pay for an order."""
         if amount <= 0:
             raise ValidationError("Debit amount must be greater than zero")
+        if not self.is_active:
+            raise ValidationError("Your wallet is currently inactive.")
         if self.balance < amount:
             raise ValidationError(f"Insufficient wallet balance. Available: ₹{self.balance}, Required: ₹{amount}")
         self.balance -= amount

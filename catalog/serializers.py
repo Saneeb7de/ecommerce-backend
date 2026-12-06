@@ -29,8 +29,16 @@ class CategorySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"A category with the name '{value}' already exists.")
         return value
     def validate_parent(self, value):
-        if self.instance and value and value.pk == self.instance.pk:
-            raise serializers.ValidationError("A category cannot be its own parent.")
+        if self.instance and value:
+            if value.pk == self.instance.pk:
+                raise serializers.ValidationError("A category cannot be its own parent")
+            seen = {self.instance.pk}
+            ancestor = value
+            while ancestor is not None:
+                if ancestor.pk in seen:
+                    raise serializers.ValidationError("Circular category hierarchy is not allowed.")
+                seen.add(ancestor.pk)
+                ancestor = ancestor.parent
         return value
 
 class CategoryTreeSerializer(serializers.ModelSerializer):

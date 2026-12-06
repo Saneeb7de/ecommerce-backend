@@ -1,5 +1,7 @@
 from django.core.cache import cache
 import logging
+from django.db.models import Sum
+from cart.models import CartItem
 
 logger = logging.getLogger(__name__)
 
@@ -10,13 +12,16 @@ def get_redis_stock_key(sku: str) -> str:
     return f"{STOCK_KEY_PREFIX}{sku}"
 
 def sync_stock_to_redis(sku: str, available_quantity: int):
-    """
-    Called whenever warehouse inventory changes (initial stock, shipment arrival, manual adjustment).
-    Sets the live in-memory stock counter in Redis.
-    """
+    in_carts = (
+        CartItem.objects.filter(variant__sku=sku).aggregate(total=Sum('quantity'))['total'] or 0
+    )
+    free_stock = max(0, int(available_quantity) - int(in_carts))
     key = get_redis_stock_key(sku)
-    cache.set(key, int(available_quantity), timeout=None)
-    logger.info(f"[Redis Stock] Synced SKU '{sku}' with live available stock: {available_quantity}")
+    cache.set(key, free_stock, timeout=None)
+    logger.info(
+        f"[Redis Stock] Synced SKU '{sku}' with live free stock: {free_stock} "
+        f"(warehouse={available_quantity}, in_carts={in_carts})"
+    )
 
 def check_and_reserve_redis_stock(sku: str, requested_quantity: int, fallback_available: int) -> bool:
     """

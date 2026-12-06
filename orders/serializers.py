@@ -152,6 +152,8 @@ class OrderCreateSerializer(serializers.Serializer):
         
         if payment_method == Order.PaymentMethod.WALLET:
             wallet, _ = Wallet.objects.get_or_create(user=user)
+            if not wallet.is_active:
+                raise serializers.ValidationError({"payment_method": "Your wallet is currently inactive"})
             if wallet.balance < pricing['grand_total']:
                 raise serializers.ValidationError(
                     {"payment_method": f"Insufficient wallet balance. Available: ₹{wallet.balance}, Required: ₹{pricing['grand_total']}."}
