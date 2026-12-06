@@ -24,13 +24,11 @@ class Cart(models.Model):
 
     @property
     def total_items(self):
-        """Sum of all item quantities in the cart."""
-        return sum(item.quantity for item in self.items.all())
+        return sum(item.quantity for item in self.items.all() if item.is_available)
 
     @property
     def subtotal(self):
-        """Calculates total price across all active line items."""
-        return sum(item.line_subtotal for item in self.items.all())
+        return sum(item.line_subtotal for item in self.items.all() if item.is_available)
 
     @property
     def is_empty(self):
@@ -71,10 +69,21 @@ class CartItem(models.Model):
 
     @property
     def is_in_stock(self):
-        """Checks if warehouse has enough physical stock for this requested quantity."""
+        if not self.is_available:
+            return False
         if hasattr(self.variant, 'inventory'):
             return self.variant.inventory.available_quantity >= self.quantity
         return False
+
+    @property
+    def is_available(self):
+        product = self.variant.product
+        return (
+            self.variant.is_active
+            and not product.is_deleted
+            and product.is_published
+            and product.category.is_active
+        )
 
 
 class Wishlist(models.Model):

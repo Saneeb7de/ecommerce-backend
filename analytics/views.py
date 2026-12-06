@@ -84,9 +84,14 @@ class AdminDashboardMetricsView(APIView):
         ).count()
         new_customers_in_period = User.objects.filter(
             role=User.Role.CUSTOMER).filter(date_filter).count() if period != 'all' else total_customers
-
-        low_stock_count = Inventory.objects.filter(quantity__lte=models.F('low_stock_threshold'), quantity__gt=0).count()
-        out_of_stock_count = Inventory.objects.filter(quantity=0).count()
+        active_inventories = Inventory.objects.filter(
+            variant__is_active=True,
+            variant__product__is_deleted=False,
+            variant__product__is_published=True,
+            variant__product__category__is_active=True,
+        )
+        low_stock_count = active_inventories.filter(quantity__lte=models.F('low_stock_threshold'), quantity__gt=0).count()
+        out_of_stock_count = active_inventories.filter(quantity=0).count()
 
         pending_returns = ReturnRequest.objects.filter(status=ReturnRequest.ReturnStatus.PENDING).count()
 

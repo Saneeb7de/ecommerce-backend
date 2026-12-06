@@ -19,7 +19,7 @@ class CartDetailView(APIView):
     def get(self, request):
         # Automatically creates an empty cart if customer doesn't have one yet
         cart, _ = Cart.objects.prefetch_related(
-            'items__variant__product', 'items__variant__inventory'
+            'items__variant__product__category', 'items__variant__inventory'
         ).get_or_create(user=request.user)
 
         serializer = CartSerializer(cart)

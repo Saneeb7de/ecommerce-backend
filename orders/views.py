@@ -15,7 +15,6 @@ from rest_framework.exceptions import ValidationError
 from analytics.utils import invalidate_dashboard_cache
 from users.permissions import IsAdmin, IsCustomer
 from catalog.models import Inventory, InventoryTransaction
-from catalog.utils import release_redis_stock
 from cart.models import Cart
 from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone
 from wallet.models import Wallet, WalletTransaction
@@ -48,7 +47,9 @@ class CheckoutPreviewView(APIView):
         try:
             pricing = PricingEngine.calculate_cart_totals(cart, coupon_code=coupon_code, user=request.user, cart_item_ids=cart_item_ids)
         except Exception as e:
-            return Response({"success": False, "message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+          detail = getattr(e, 'detail', str(e))
+          msg = detail[0] if isinstance(detail, list) and detail else str(detail)
+          return Response({"success": False, "message": str(msg)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(
             {
@@ -129,6 +130,11 @@ class OrderCreateListView(APIView):
             wallet_to_debit = None
             if payment_method == Order.PaymentMethod.WALLET and not is_zero_total:
                 wallet_to_debit = Wallet.objects.select_for_update().get(user=request.user)
+                if not wallet_to_debit.is_active:
+                    return Response(
+                        {"success": False, "message": "Your wallet is currently inactive."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
                 if wallet_to_debit.balance < pricing['grand_total']:
                     return Response(
                         {
@@ -177,6 +183,9 @@ class OrderCreateListView(APIView):
                 payment_status=initial_payment_status,
             )
 
+            ordered_item_ids = [item['item_id'] for item in pricing['items']]
+            cart.items.filter(id__in=ordered_item_ids).delete()
+
             # Deduct inventory & create line items
             for item in pricing['items']:
                 inv = locked_inventories[item['variant_id']]
@@ -211,8 +220,8 @@ class OrderCreateListView(APIView):
                 Coupon.objects.filter(id=coupon_obj.id).update(times_used=models.F('times_used') + 1)
 
 
-            ordered_item_ids = [item['item_id'] for item in pricing['items']]
-            cart.items.filter(id__in=ordered_item_ids).delete()
+            # ordered_item_ids = [item['item_id'] for item in pricing['items']]
+            # cart.items.filter(id__in=ordered_item_ids).delete()
 
             if payment_method == Order.PaymentMethod.WALLET and not is_zero_total:
                 wallet_to_debit.debit(
@@ -413,7 +422,7 @@ class OrderCancelView(APIView):
                         description=f"Stock restored: Order {order.order_number} cancelled"
                     )
 
-                    release_redis_stock(sku=item.sku_snapshot, quantity=item.quantity)
+                    # release_redis_stock(sku=item.sku_snapshot, quantity=item.quantity)
 
             if order.coupon:
                 CouponUsage.objects.filter(order=order, user=order.user).delete()
@@ -653,13 +662,41 @@ class RazorpayRetryPaymentView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY
             )
 
-        PaymentTransaction.objects.create(
-            order=order,
-            payment_method=Order.PaymentMethod.RAZORPAY,
-            razorpay_order_id=razorpay_order['id'],
-            amount=order.grand_total,
-            status=PaymentTransaction.TransactionStatus.INITIATED,
-        )
+        with transaction.atomic():
+            if str(identifier).isdigit():
+                order = get_object_or_404(
+                    Order.objects.select_for_update().filter(user=request.user),
+                    **_order_lookup(identifier)
+                )
+            else:
+                order = get_object_or_404(
+                        Order.objects.select_for_update().filter(user=request.user),
+                        order_number=identifier
+                    )
+
+            if order.payment_status != Order.PaymentStatus.PENDING or order.status != Order.OrderStatus.PENDING:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "Order state changed while initiating payment retry."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            PaymentTransaction.objects.filter(
+                order=order,status=PaymentTransaction.TransactionStatus.INITIATED
+            ).update(
+                status=PaymentTransaction.TransactionStatus.FAILED,
+                updated_at=timezone.now()
+            )
+
+            PaymentTransaction.objects.create(
+                order=order,
+                payment_method=Order.PaymentMethod.RAZORPAY,
+                razorpay_order_id=razorpay_order['id'],
+                amount=order.grand_total,
+                status=PaymentTransaction.TransactionStatus.INITIATED,
+            )
 
         return Response(
             {
@@ -850,7 +887,7 @@ class AdminOrderStatusUpdateView(APIView):
                             reference_id=order.order_number,
                             description=f"Stock restored: Order {order.order_number} cancelled by admin"
                         )
-                        release_redis_stock(sku=item.sku_snapshot, quantity=item.quantity)
+                        # release_redis_stock(sku=item.sku_snapshot, quantity=item.quantity)
                 if order.coupon_id:
                     CouponUsage.objects.filter(order=order, user=order.user).delete()
                     Coupon.objects.filter(id=order.coupon_id, times_used__gt=0).update(times_used=models.F('times_used') - 1)

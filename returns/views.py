@@ -96,7 +96,7 @@ class AdminReturnModerateView(APIView):
                                 description=f"Restocked from approved return for order {order.order_number}"
                             )
 
-                            release_redis_stock(sku=item.sku_snapshot, quantity=item.quantity)
+                            # release_redis_stock(sku=item.sku_snapshot, quantity=item.quantity)
                         items_restocked = True
                 else:
                     items_restocked = False

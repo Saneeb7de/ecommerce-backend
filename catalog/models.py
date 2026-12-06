@@ -28,8 +28,10 @@ class Category(models.Model):
 
     def __str__(self):
         full_path = [self.name]
+        seen = {self.pk} if self.pk else set()
         k = self.parent
-        while k is not None:
+        while k is not None and k.pk not in seen:
+            seen.add(k.pk)
             full_path.append(k.name)
             k = k.parent
         return ' → ' .join(full_path[::-1])

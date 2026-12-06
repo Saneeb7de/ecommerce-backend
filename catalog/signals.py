@@ -6,7 +6,13 @@ from .utils import sync_stock_to_redis
 
 @receiver([post_save, post_delete], sender=Category)
 def invalidate_category_cache(sender, instance, **kwargs):
-    cache.delete("catalog:category_tree")
+    keys = ["catalog:category_tree", "catalog:featured_product"]
+    keys += [
+        f"catalog:product:{slug}"
+        for slug in Product.objects.filter(category=instance).values_list("slug", flat=True)
+    ]
+    cache.delete_many(keys)
+
 
 @receiver([post_save, post_delete], sender=Product)
 def invalidate_product_cache(sender, instance, **kwargs):
@@ -26,3 +32,4 @@ def invalidate_inventory_cache(sender, instance, **kwargs):
         sync_stock_to_redis(instance.variant.sku, instance.available_quantity)
         if instance.variant.product:
             cache.delete(f"catalog:product:{instance.variant.product.slug}")
+            cache.delete("catalog:featured_product")
