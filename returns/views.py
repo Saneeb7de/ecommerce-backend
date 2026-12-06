@@ -232,47 +232,47 @@ class OrderReturnRequestView(APIView):
     permission_classes = [IsCustomer]
 
     def post(self, request, identifier):
-        queryset = Order.objects.filter(user=request.user)
-        if str(identifier).isdigit():
-            order = get_object_or_404(queryset, **_order_lookup(identifier))
-        else:
-            order = get_object_or_404(queryset, order_number=identifier)
-
-        if order.status != Order.OrderStatus.DELIVERED:
-            return Response(
-                {
-                    "success": False,
-                    "message": f"Returns are only permitted for delivered orders. Current status: '{order.status}'."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if not order.is_returnable:
-            return Response(
-                {
-                    "success": False,
-                    "message": "The 7-day return policy window for this order has expired."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if hasattr(order, 'return_request'):
-            return Response(
-                {
-                    "success": False,
-                    "message": "A return request has already been submitted for this order."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        serializer = ReturnRequestCreateSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(
-                {"success": False, "errors": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
         with transaction.atomic():
+            queryset = Order.objects.select_for_update().filter(user=request.user)
+            if str(identifier).isdigit():
+                order = get_object_or_404(queryset, **_order_lookup(identifier))
+            else:
+                order = get_object_or_404(queryset, order_number=identifier)
+
+            if order.status != Order.OrderStatus.DELIVERED:
+                return Response(
+                    {
+                        "success": False,
+                        "message": f"Returns are only permitted for delivered orders. Current status: '{order.status}'."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if not order.is_returnable:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "The 7-day return policy window for this order has expired."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if ReturnRequest.objects.filter(order=order).exists():
+                return Response(
+                    {
+                        "success": False,
+                        "message": "A return request has already been submitted for this order."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            serializer = ReturnRequestCreateSerializer(data=request.data)
+            if not serializer.is_valid():
+                return Response(
+                    {"success": False, "errors": serializer.errors},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
             return_request = serializer.save(order=order, user=request.user)
 
             order.status = Order.OrderStatus.RETURN_REQUESTED

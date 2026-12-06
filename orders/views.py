@@ -10,6 +10,7 @@ from django.db import models
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.throttling import ScopedRateThrottle
 from decimal import Decimal
+from rest_framework.exceptions import ValidationError
 
 from analytics.utils import invalidate_dashboard_cache
 from users.permissions import IsAdmin, IsCustomer
@@ -43,8 +44,9 @@ class CheckoutPreviewView(APIView):
             return Response({"success": False, "message": "Your cart is empty."}, status=status.HTTP_400_BAD_REQUEST)
 
         coupon_code = serializer.validated_data.get('coupon_code', None)
+        cart_item_ids = serializer.validated_data.get('cart_item_ids', None)
         try:
-            pricing = PricingEngine.calculate_cart_totals(cart, coupon_code=coupon_code, user=request.user)
+            pricing = PricingEngine.calculate_cart_totals(cart, coupon_code=coupon_code, user=request.user, cart_item_ids=cart_item_ids)
         except Exception as e:
             return Response({"success": False, "message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -81,14 +83,36 @@ class OrderCreateListView(APIView):
 
         address = serializer.validated_data['address_id']
         payment_method = serializer.validated_data['payment_method']
-        pricing = serializer.validated_data['pricing']
-        cart = serializer.validated_data['cart']
+        coupon_code = serializer.validated_data.get('coupon_code', None)
+        cart_item_ids = serializer.validated_data.get('cart_item_ids', None)
+        cart_pk = serializer.validated_data['cart'].pk
 
         with transaction.atomic():
-            # Lock warehouse inventory rows using pessimistic locking
-            variant_ids = [item['variant_id'] for item in pricing['items']]
+            cart = Cart.objects.select_for_update().get(pk=cart_pk)
+
+            try:
+                pricing = PricingEngine.calculate_cart_totals(
+                    cart, coupon_code=coupon_code, user=request.user, cart_item_ids=cart_item_ids
+                )
+            except ValidationError as e:
+                detail = getattr(e, 'detail', str(e))
+                msg = detail[0] if isinstance(detail, list) and detail else str(detail)
+                return Response({"success": False, "message": str(msg)}, status=status.HTTP_400_BAD_REQUEST)
+
+            if payment_method == Order.PaymentMethod.COD and not pricing['is_cod_eligible']:
+                return Response(
+                    {"success": False, "message": f"Cash on Delivery is unavailable for orders exceeding ₹{PricingEngine.COD_MAX_LIMIT}."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if payment_method == Order.PaymentMethod.RAZORPAY and Decimal('0.00') < pricing['grand_total'] < Decimal('1.00'):
+                return Response(
+                    {"success": False, "message": "Razorpay requires minimum payable amount of ₹1.00."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            
+            variant_ids = sorted([item['variant_id'] for item in pricing['items']])
             locked_inventories = {
-                inv.variant_id: inv for inv in Inventory.objects.select_for_update().filter(variant_id__in=variant_ids)
+                inv.variant_id: inv for inv in Inventory.objects.select_for_update().filter(variant_id__in=variant_ids).order_by('variant_id')
             }
 
             #  re-verify available stock under pessimistic lock
@@ -187,7 +211,8 @@ class OrderCreateListView(APIView):
                 Coupon.objects.filter(id=coupon_obj.id).update(times_used=models.F('times_used') + 1)
 
 
-            cart.items.all().delete()
+            ordered_item_ids = [item['item_id'] for item in pricing['items']]
+            cart.items.filter(id__in=ordered_item_ids).delete()
 
             if payment_method == Order.PaymentMethod.WALLET and not is_zero_total:
                 wallet_to_debit.debit(

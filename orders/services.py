@@ -22,15 +22,21 @@ class PricingEngine:
     COD_MAX_LIMIT = Decimal('50000.00')
 
     @classmethod
-    def calculate_cart_totals(cls, cart, coupon_code=None, user=None):
-        """
-        Takes an active Cart instance, verifies warehouse stock, and computes
-        the complete authoritative financial breakdown for checkout.
-        """
-        # 1. Fetch line items with prefetching to avoid N+1 queries
-        items = cart.items.select_related('variant__product__category', 'variant__inventory').all()
-        if not items.exists():
-            raise ValidationError("Your cart is empty. Add items before checking out.")
+    def calculate_cart_totals(cls, cart, coupon_code=None, user=None, cart_item_ids=None):
+        base_queryset = cart.items.select_related('variant__product__category', 'variant__inventory')
+        if cart_item_ids is not None:
+            unique_ids = list(dict.fromkeys(cart_item_ids))
+            if not unique_ids:
+                raise ValidationError("Select at least one cart item to checkout.")
+            items = base_queryset.filter(id__in=unique_ids)
+            found_ids = set(items.values_list('id', flat=True))
+            missing_ids = [cartitem_id for cartitem_id in unique_ids if cartitem_id not in found_ids]
+            if missing_ids:
+                raise ValidationError(f"Cart item(s) not found in your cart: {missing_ids}")
+        else:
+            items = base_queryset.all()
+            if not items.exists():
+                raise ValidationError("Your cart is empty. Add items before checking out.")
 
         subtotal = Decimal('0.00')
         line_breakdown = []

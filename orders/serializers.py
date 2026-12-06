@@ -92,6 +92,12 @@ class OrderDetailSerializer(serializers.ModelSerializer):
 class CheckoutPreviewSerializer(serializers.Serializer):
     address_id = serializers.IntegerField(required=False, allow_null=True)
     coupon_code = serializers.CharField(required=False, allow_blank=True, max_length=50)
+    cart_item_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=9223372036854775807),
+        required=False,
+        allow_null=True,
+        allow_empty=False,
+    )
 
     def validate_address_id(self, value):
         if value:
@@ -104,6 +110,12 @@ class OrderCreateSerializer(serializers.Serializer):
     address_id = serializers.IntegerField(required=True)
     payment_method = serializers.ChoiceField(choices=Order.PaymentMethod.choices, default=Order.PaymentMethod.COD)
     coupon_code = serializers.CharField(required=False, allow_blank=True, max_length=50)
+    cart_item_ids = serializers.ListField(
+            child=serializers.IntegerField(min_value=1, max_value=9223372036854775807),
+            required=False,
+            allow_null=True,
+            allow_empty=False,
+    )
 
     def validate_address_id(self, value):
         user = self.context['request'].user
@@ -120,7 +132,11 @@ class OrderCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError({"cart": "Your shopping cart is empty."})
 
         coupon_code = attrs.get('coupon_code', None)
-        pricing = PricingEngine.calculate_cart_totals(cart, coupon_code=coupon_code, user=user)
+        cart_item_ids = attrs.get('cart_item_ids', None)
+        if cart_item_ids is not None:
+            cart_item_ids = list(dict.fromkeys(cart_item_ids))
+            attrs["cart_item_ids"] = cart_item_ids
+        pricing = PricingEngine.calculate_cart_totals(cart, coupon_code=coupon_code, user=user, cart_item_ids=cart_item_ids)
         attrs['pricing'] = pricing
         attrs['cart'] = cart
 

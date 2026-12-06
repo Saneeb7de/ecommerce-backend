@@ -2,6 +2,7 @@ from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
+from django.db import transaction
 
 from users.permissions import IsCustomer
 from .models import Cart, CartItem, Wishlist
@@ -25,18 +26,15 @@ class CartDetailView(APIView):
         return Response({"success": True, "data": serializer.data},status=status.HTTP_200_OK)
 
     def delete(self, request):
-        cart = Cart.objects.filter(user=request.user).first()
+        with transaction.atomic():
+            cart = Cart.objects.select_for_update().filter(user=request.user).first()
         
-        if cart:
-            # 1. Grab (sku, quantity) pairs before deleting
-            items_to_release = list(cart.items.values_list('variant__sku', 'quantity'))
+            if cart:
+                items_to_release = list(cart.items.values_list('variant__sku', 'quantity'))
+                cart.items.all().delete()
 
-            # 2. Wipe the items from PostgreSQL
-            cart.items.all().delete()
-
-            # 3. Restore the stock in Redis so other shoppers can buy them
-            for sku, quantity in items_to_release:
-                release_redis_stock(sku, quantity)
+                for sku, quantity in items_to_release:
+                    release_redis_stock(sku, quantity)
 
         return Response(
             {
@@ -46,14 +44,7 @@ class CartDetailView(APIView):
             status=status.HTTP_200_OK
         )
 
-
 class CartItemCreateView(APIView):
-    """
-    POST /api/v1/cart/items
-    Adds a variant to the cart.
-    - If variant is already in the cart, increments existing quantity.
-    - Enforces live warehouse stock checks.
-    """
 
     permission_classes = [IsCustomer]
 
@@ -69,30 +60,62 @@ class CartItemCreateView(APIView):
         quantity = serializer.validated_data['quantity']
 
         cart, _ = Cart.objects.get_or_create(user=request.user)
-        available_quantity = variant.inventory.available_quantity if hasattr(variant, 'inventory') else 0
 
-        # Check if item already exists in this customer's cart
-        cart_item = CartItem.objects.filter(cart=cart, variant=variant).first()
+        with transaction.atomic():
+            cart = Cart.objects.select_for_update().get(pk=cart.pk)
+            if hasattr(variant, 'inventory'):
+                variant.inventory.refresh_from_db()
+                available_quantity = variant.inventory.available_quantity
+            else:
+                available_quantity = 0
+            
+            cart_item = CartItem.objects.filter(cart=cart, variant=variant).first()
 
-        if cart_item:
-            new_qty = cart_item.quantity + quantity
-            if new_qty > available_quantity:
-                release_redis_stock(variant.sku, quantity)
-                return Response(
-                    {
-                        "success": False,
-                        "message": f"Cannot add {quantity} more. You already have {cart_item.quantity} in your cart, and only {available_quantity} units are available."
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            cart_item.quantity = new_qty
-            cart_item.save(update_fields=['quantity', 'updated_at'])
-            message = f"Updated quantity for '{variant.sku}' to cart."
-        else:
-            cart_item = CartItem.objects.create(cart=cart, variant=variant, quantity=quantity)
-            message = f"Added '{variant.sku}' to cart."
+            if cart_item:
+                new_qty = cart_item.quantity + quantity
+                if new_qty > available_quantity:
+                    return Response(
+                        {
+                            "success": False,
+                            "message": f"Cannot add {quantity} more. You already have {cart_item.quantity} in your cart, and only {available_quantity} units are available."
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
 
-        Wishlist.objects.filter(user=request.user, product=variant.product).delete()
+                has_stock = check_and_reserve_redis_stock(sku=variant.sku, requested_quantity=quantity, fallback_available=available_quantity)
+                if not has_stock:
+                    return Response(
+                        {
+                            "success": False,
+                            "errors": {"quantity": ["This item just sold out! Someone else grabbed the last units."]}
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                
+                cart_item.quantity = new_qty
+                cart_item.save(update_fields=['quantity', 'updated_at'])
+                message = f"Updated quantity for '{variant.sku}' to cart."
+            else:
+                if quantity > available_quantity:
+                    return Response(
+                        {
+                            "success": False,
+                            "errors": {"quantity": [f"Cannot add {quantity} items. Only {available_quantity} units available in stock."]},
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                
+                has_stock = check_and_reserve_redis_stock(sku=variant.sku, requested_quantity=quantity, fallback_available=available_quantity)
+                if not has_stock:
+                    return Response(
+                        {"success": False, "errors": {"quantity": ["This item just sold out! Someone else grabbed the last units."]}},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                
+                cart_item = CartItem.objects.create(cart=cart, variant=variant, quantity=quantity)
+                message = f"Added '{variant.sku}' to cart."
+
+            Wishlist.objects.filter(user=request.user, product=variant.product).delete()
 
         return Response(
             {
@@ -107,15 +130,10 @@ class CartItemCreateView(APIView):
 
 
 class CartItemDetailView(APIView):
-    """
-    PATCH  /api/v1/cart/items/<id> -> Updates quantity (+ / -) with live stock verification.
-    DELETE /api/v1/cart/items/<id> -> Removes a specific item from the cart.
-    """
 
     permission_classes = [IsCustomer]
 
     def get_object(self, request, pk):
-        # Security: customer can only modify their OWN cart items
         return get_object_or_404(
             CartItem.objects.select_related('cart', 'variant__inventory', 'variant__product__category'),
             pk=pk,
@@ -123,12 +141,6 @@ class CartItemDetailView(APIView):
         )
 
     def patch(self, request, pk):
-        item = self.get_object(request, pk)
-        if not item.variant.is_active or item.variant.product.is_deleted or not item.variant.product.is_published or not item.variant.product.category.is_active:
-            return Response(
-                {"success": False, "message": "This product variant is no longer available."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         serializer = UpdateCartItemQuantitySerializer(data=request.data)
         if not serializer.is_valid():
             return Response({
@@ -138,31 +150,43 @@ class CartItemDetailView(APIView):
             )
 
         new_quantity = serializer.validated_data['quantity']
-        available_quantity = item.variant.inventory.available_quantity if hasattr(item.variant, 'inventory') else 0
 
-        if new_quantity > available_quantity:
-            return Response(
-                {
-                    "success": False,
-                    "message": f"Requested {new_quantity} units, but only {available_quantity} are available in stock."
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        with transaction.atomic():
+            Cart.objects.select_for_update().filter(user=request.user).first()
+            item = self.get_object(request, pk)
+            if not item.variant.is_active or item.variant.product.is_deleted or not item.variant.product.is_published or not item.variant.product.category.is_active:
+                return Response(
+                    {
+                        "success": False,
+                        "message": "This product variant is no longer available."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-        # 💡 Sync the difference to Redis:
-        old_quantity = item.quantity
-        diff = new_quantity - old_quantity
-        if diff > 0:
-            # User increased quantity -> Reserve more in Redis
-            has_stock = check_and_reserve_redis_stock(item.variant.sku, diff, available_quantity)
-            if not has_stock:
-                return Response({"success": False, "message": "Cannot increase quantity; item just sold out!"}, status=status.HTTP_400_BAD_REQUEST)
-        elif diff < 0:
-            # User decreased quantity -> Return units back to Redis
-            release_redis_stock(item.variant.sku, abs(diff))
+            available_quantity = item.variant.inventory.available_quantity if hasattr(item.variant, 'inventory') else 0
+            if new_quantity > available_quantity:
+                return Response(
+                    {
+                        "success": False,
+                        "message": f"Requested {new_quantity} units, but only {available_quantity} are available in stock."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-        item.quantity = new_quantity
-        item.save(update_fields=['quantity', 'updated_at'])
+            old_quantity = item.quantity
+            diff = new_quantity - old_quantity
+            if diff > 0:
+                has_stock = check_and_reserve_redis_stock(item.variant.sku, diff, available_quantity)
+                if not has_stock:
+                    return Response(
+                        {"success": False, "message": "Cannot increase quantity; item just sold out!"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            elif diff < 0:
+                release_redis_stock(item.variant.sku, abs(diff))
+
+            item.quantity = new_quantity
+            item.save(update_fields=['quantity', 'updated_at'])
 
         return Response(
             {
@@ -174,13 +198,14 @@ class CartItemDetailView(APIView):
         )
 
     def delete(self, request, pk):
-        cart_item = self.get_object(request, pk)
-        sku = cart_item.variant.sku
-        qty = cart_item.quantity
-        cart_item.delete()
-        # 💡 Release stock back to Redis in-memory counter:
-        release_redis_stock(sku, qty)
-        cart, _ = Cart.objects.get_or_create(user=request.user)
+        with transaction.atomic():
+            Cart.objects.select_for_update().filter(user=request.user).first()
+            cart_item = self.get_object(request, pk)
+            sku = cart_item.variant.sku
+            qty = cart_item.quantity
+            cart_item.delete()
+            release_redis_stock(sku, qty)
+            cart, _ = Cart.objects.get_or_create(user=request.user)
         return Response(
             {
                 "success": True,
