@@ -266,3 +266,182 @@ class ReturnsAPITestCase(APITestCase):
             format='json',
         )
         self.assertEqual(dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @patch('returns.views.send_dynamic_email')
+    def test_replacement_unsellable_deducts_stock_keeps_coupon_and_blocks_oos(self, mock_email):
+        now = timezone.now()
+        coupon = Coupon.objects.create(
+            code='KEEPREP',
+            discount_type=Coupon.DiscountType.FLAT,
+            discount_value=Decimal('100.00'),
+            start_date=now - timedelta(days=1),
+            end_date=now + timedelta(days=10),
+            times_used=1,
+        )
+        order = self._create_order(coupon=coupon, grand_total=Decimal('1062.00'))
+        CouponUsage.objects.create(coupon=coupon, user=self.customer, order=order, discount_applied=Decimal('100.00'))
+        ret = ReturnRequest.objects.create(
+            order=order,
+            user=self.customer,
+            return_type=ReturnRequest.ReturnType.REPLACEMENT,
+            reason_type=ReturnRequest.ReturnReason.DAMAGED,
+            reason='Cracked item, ship replacement.',
+        )
+        order.status = Order.OrderStatus.RETURN_REQUESTED
+        order.save(update_fields=['status'])
+
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.patch(
+            reverse('admin-return-moderate', kwargs={'pk': ret.id}),
+            {'status': 'APPROVED', 'admin_notes': 'Dispatching replacement.'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertFalse(res.data['data']['items_restocked'])
+
+        self.inventory.refresh_from_db()
+        self.assertEqual(self.inventory.quantity, 8)  # 10 - 2 shipped replacement
+        self.assertTrue(
+            InventoryTransaction.objects.filter(
+                inventory=self.inventory,
+                transaction_type=InventoryTransaction.TransactionType.ORDER_FULFILLED,
+                quantity=-2,
+                reference_id=order.order_number,
+            ).exists()
+        )
+        # Paid replacement keeps order COMPLETED, wallet untouched, and coupon consumed
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, Order.PaymentStatus.COMPLETED)
+        self.assertFalse(Wallet.objects.filter(user=self.customer, balance__gt=Decimal('0.00')).exists())
+        coupon.refresh_from_db()
+        self.assertEqual(coupon.times_used, 1)
+        self.assertTrue(CouponUsage.objects.filter(order=order).exists())
+
+        # Out-of-stock replacement must reject 400 and roll back status to PENDING / RETURN_REQUESTED
+        self.inventory.quantity = 1
+        self.inventory.save(update_fields=['quantity'])
+        oos_order = self._create_order()
+        oos_ret = ReturnRequest.objects.create(
+            order=oos_order,
+            user=self.customer,
+            return_type=ReturnRequest.ReturnType.REPLACEMENT,
+            reason_type=ReturnRequest.ReturnReason.DAMAGED,
+            reason='Need 2 replacement units when 1 left.',
+        )
+        oos_order.status = Order.OrderStatus.RETURN_REQUESTED
+        oos_order.save(update_fields=['status'])
+
+        oos_res = self.client.patch(
+            reverse('admin-return-moderate', kwargs={'pk': oos_ret.id}),
+            {'status': 'APPROVED'},
+            format='json',
+        )
+        self.assertEqual(oos_res.status_code, status.HTTP_400_BAD_REQUEST)
+        oos_ret.refresh_from_db()
+        oos_order.refresh_from_db()
+        self.inventory.refresh_from_db()
+        self.assertEqual(oos_ret.status, ReturnRequest.ReturnStatus.PENDING)
+        self.assertEqual(oos_order.status, Order.OrderStatus.RETURN_REQUESTED)
+        self.assertEqual(self.inventory.quantity, 1)
+
+    @patch('returns.views.send_dynamic_email')
+    def test_replacement_sellable_swap_and_wrong_item_guard(self, mock_email):
+        self.client.force_authenticate(user=self.admin)
+
+        # Sellable replacement (SIZE_FIT) -> +2 restock and -2 dispatch = net 0 change
+        swap_order = self._create_order()
+        swap_ret = ReturnRequest.objects.create(
+            order=swap_order,
+            user=self.customer,
+            return_type=ReturnRequest.ReturnType.REPLACEMENT,
+            reason_type=ReturnRequest.ReturnReason.SIZE_FIT,
+            reason='Need different size unopened.',
+        )
+        swap_order.status = Order.OrderStatus.RETURN_REQUESTED
+        swap_order.save(update_fields=['status'])
+
+        res_swap = self.client.patch(
+            reverse('admin-return-moderate', kwargs={'pk': swap_ret.id}),
+            {'status': 'APPROVED'},
+            format='json',
+        )
+        self.assertEqual(res_swap.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_swap.data['data']['items_restocked'])
+        self.inventory.refresh_from_db()
+        self.assertEqual(self.inventory.quantity, 10)
+        self.assertTrue(
+            InventoryTransaction.objects.filter(
+                inventory=self.inventory,
+                transaction_type=InventoryTransaction.TransactionType.RETURN_RESTOCK,
+                quantity=2,
+                reference_id=swap_order.order_number,
+            ).exists()
+        )
+        self.assertTrue(
+            InventoryTransaction.objects.filter(
+                inventory=self.inventory,
+                transaction_type=InventoryTransaction.TransactionType.ORDER_FULFILLED,
+                quantity=-2,
+                reference_id=swap_order.order_number,
+            ).exists()
+        )
+
+        # WRONG_ITEM replacement defaults to unsellable (deducts -2 rather than blind restock)
+        wrong_order = self._create_order()
+        wrong_ret = ReturnRequest.objects.create(
+            order=wrong_order,
+            user=self.customer,
+            return_type=ReturnRequest.ReturnType.REPLACEMENT,
+            reason_type=ReturnRequest.ReturnReason.WRONG_ITEM,
+            reason='Wrong model shipped to address.',
+        )
+        wrong_order.status = Order.OrderStatus.RETURN_REQUESTED
+        wrong_order.save(update_fields=['status'])
+
+        res_wrong = self.client.patch(
+            reverse('admin-return-moderate', kwargs={'pk': wrong_ret.id}),
+            {'status': 'APPROVED'},
+            format='json',
+        )
+        self.assertEqual(res_wrong.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_wrong.data['data']['items_restocked'])
+        self.inventory.refresh_from_db()
+        self.assertEqual(self.inventory.quantity, 8)
+
+    @patch('returns.views.send_dynamic_email')
+    def test_refund_wrong_item_skips_auto_restock_and_releases_coupon(self, mock_email):
+        now = timezone.now()
+        coupon = Coupon.objects.create(
+            code='WRONGCPN',
+            discount_type=Coupon.DiscountType.FLAT,
+            discount_value=Decimal('100.00'),
+            start_date=now - timedelta(days=1),
+            end_date=now + timedelta(days=10),
+            times_used=1,
+        )
+        order = self._create_order(coupon=coupon, grand_total=Decimal('1180.00'))
+        CouponUsage.objects.create(coupon=coupon, user=self.customer, order=order, discount_applied=Decimal('100.00'))
+        ret = ReturnRequest.objects.create(
+            order=order,
+            user=self.customer,
+            return_type=ReturnRequest.ReturnType.REFUND,
+            reason_type=ReturnRequest.ReturnReason.WRONG_ITEM,
+            reason='Wrong SKU received, want refund.',
+        )
+        order.status = Order.OrderStatus.RETURN_REQUESTED
+        order.save(update_fields=['status'])
+
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.patch(
+            reverse('admin-return-moderate', kwargs={'pk': ret.id}),
+            {'status': 'APPROVED'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertFalse(res.data['data']['items_restocked'])
+        self.inventory.refresh_from_db()
+        self.assertEqual(self.inventory.quantity, 10)
+        self.assertEqual(Wallet.objects.get(user=self.customer).balance, Decimal('1180.00'))
+        coupon.refresh_from_db()
+        self.assertEqual(coupon.times_used, 0)
+        self.assertFalse(CouponUsage.objects.filter(order=order).exists())

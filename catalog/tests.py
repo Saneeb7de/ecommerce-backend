@@ -161,6 +161,38 @@ class CategoryAPITestCase(APITestCase):
         self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('name', res2.data.get('errors', {}))
 
+    def test_circular_category_parent_rejected_and_str_cycle_guarded(self):
+        """
+        Verify multi-hop category parent cycles (self-loop and Electronics -> Audio -> Earbuds -> Electronics)
+        are rejected with 400 and Category.__str__ handles corrupted cycles safely without looping forever.
+        """
+        self.client.force_authenticate(user=self.admin)
+        sub1 = Category.objects.create(name="Audio", parent=self.electronics, is_active=True)
+        sub2 = Category.objects.create(name="Earbuds", parent=sub1, is_active=True)
+
+        # 1-hop self-parent rejected
+        res_self = self.client.patch(
+            reverse('admin-category-detail', kwargs={'pk': sub1.id}),
+            {"parent": sub1.id},
+            format='json',
+        )
+        self.assertEqual(res_self.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Multi-hop descendant-as-parent rejected
+        res_cycle = self.client.patch(
+            reverse('admin-category-detail', kwargs={'pk': self.electronics.id}),
+            {"parent": sub2.id},
+            format='json',
+        )
+        self.assertEqual(res_cycle.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Model __str__ must terminate safely even if cyclic data exists in DB
+        Category.objects.filter(id=self.electronics.id).update(parent=sub2)
+        cyclic_root = Category.objects.get(id=self.electronics.id)
+        label = str(cyclic_root)
+        self.assertIn("Electronics", label)
+        Category.objects.filter(id=self.electronics.id).update(parent=None)
+
 
 class ProductAPITestCase(APITestCase):
     """
@@ -913,3 +945,82 @@ class CatalogCacheAPITestCase(APITestCase):
         res3 = self.client.get(url)
         self.assertEqual(res3.data['source'], 'postgres')
         self.assertEqual(res3.data['data']['variants'][0]['inventory']['quantity'], 50)
+
+    def test_category_deactivation_invalidates_product_detail_and_featured_cache(self):
+        pdp_url = reverse('customer-product-detail', kwargs={'slug': self.product.slug})
+        feat_url = reverse('customer-featured-products')
+
+        # Warm both Redis caches
+        self.assertEqual(self.client.get(pdp_url).data['source'], 'postgres')
+        self.assertEqual(self.client.get(pdp_url).data['source'], 'redis')
+        self.assertEqual(self.client.get(feat_url).data['source'], 'postgres')
+        self.assertEqual(self.client.get(feat_url).data['source'], 'redis')
+
+        # Deactivating category must purge both PDP and Featured caches
+        self.client.force_authenticate(user=self.admin)
+        del_res = self.client.delete(reverse('admin-category-detail', kwargs={'pk': self.category.id}))
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(pdp_url).status_code, status.HTTP_404_NOT_FOUND)
+        feat_after = self.client.get(feat_url)
+        self.assertEqual(feat_after.data['source'], 'postgres')
+        self.assertEqual(feat_after.data['data'], [])
+
+    def test_featured_products_cache_invalidated_when_stock_changes(self):
+        feat_url = reverse('customer-featured-products')
+
+        self.client.get(feat_url)
+        cached_feat = self.client.get(feat_url)
+        self.assertEqual(cached_feat.data['source'], 'redis')
+        self.assertTrue(cached_feat.data['data'][0]['is_in_stock'])
+
+        # Deplete all 20 units -> featured cache must invalidate immediately
+        self.client.force_authenticate(user=self.admin)
+        self.client.post(
+            reverse('admin-inventory-adjust'),
+            {
+                "sku": self.variant.sku,
+                "adjustment_quantity": -20,
+                "transaction_type": "MANUAL_ADJUSTMENT",
+                "reference_id": "OOS-FEAT-TEST",
+            },
+            format='json',
+        )
+
+        self.client.force_authenticate(user=None)
+        refreshed = self.client.get(feat_url)
+        self.assertEqual(refreshed.data['source'], 'postgres')
+        self.assertFalse(refreshed.data['data'][0]['is_in_stock'])
+
+    def test_sync_stock_to_redis_preserves_active_cart_reservations(self):
+        from cart.models import Cart, CartItem
+        from catalog.utils import get_redis_stock_key, sync_stock_to_redis
+
+        shopper = User.objects.create_user(
+            email='shopper.redis@example.com',
+            name='Redis Shopper',
+            password='Password123!',
+            role=User.Role.CUSTOMER,
+            is_verified=True,
+        )
+        cart, _ = Cart.objects.get_or_create(user=shopper)
+        CartItem.objects.create(cart=cart, variant=self.variant, quantity=12)
+
+        # Stock adjust (20 -> 17): Redis must equal 17 - 12 = 5 (never 17)
+        self.client.force_authenticate(user=self.admin)
+        self.client.post(
+            reverse('admin-inventory-adjust'),
+            {
+                "sku": self.variant.sku,
+                "adjustment_quantity": -3,
+                "transaction_type": "MANUAL_ADJUSTMENT",
+                "reference_id": "REDIS-HOLD-TEST",
+            },
+            format='json',
+        )
+        self.assertEqual(cache.get(get_redis_stock_key(self.variant.sku)), 5)
+
+        # Never dips below 0 when carts exceed warehouse stock
+        sync_stock_to_redis(self.variant.sku, 5)
+        self.assertEqual(cache.get(get_redis_stock_key(self.variant.sku)), 0)

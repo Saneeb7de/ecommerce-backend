@@ -155,3 +155,29 @@ class WalletAPITestCase(APITestCase):
 
         bad_res = self.client.get(f"{admin_url}?user_id=abc")
         self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @patch('wallet.views.razorpay_client')
+    def test_inactive_wallet_blocks_debit_and_topup_but_allows_refund_credit(self, mock_rzp):
+        wallet, _ = Wallet.objects.get_or_create(user=self.customer)
+        wallet.credit(Decimal('500.00'), source=WalletTransaction.TransactionSource.TOP_UP, reference_id='TOP_INIT')
+        wallet.is_active = False
+        wallet.save(update_fields=['is_active'])
+
+        # Deactivated wallet cannot be debited
+        with self.assertRaises(ValidationError):
+            wallet.debit(
+                Decimal('100.00'),
+                source=WalletTransaction.TransactionSource.ORDER_PAYMENT,
+                reference_id='ORD_DISABLED',
+            )
+
+        # Deactivated wallet cannot initiate Razorpay top-up
+        self.client.force_authenticate(user=self.customer)
+        topup_res = self.client.post(reverse('wallet-topup-create-order'), {'amount': '250.00'}, format='json')
+        self.assertEqual(topup_res.status_code, status.HTTP_400_BAD_REQUEST)
+        mock_rzp.order.create.assert_not_called()
+
+        # Refund credits still succeed even if wallet is deactivated
+        wallet.credit(Decimal('150.00'), source=WalletTransaction.TransactionSource.ORDER_REFUND, reference_id='ORD_REF')
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance, Decimal('650.00'))

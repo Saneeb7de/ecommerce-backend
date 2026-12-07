@@ -312,3 +312,104 @@ class AnalyticsAPITestCase(APITestCase):
         # Deleting the Order triggers post_delete cache invalidation
         order.delete()
         self.assertIsNone(cache.get('dashboard:metrics:all'))
+
+    def test_inventory_kpis_ignore_soft_deleted_inactive_and_unpublished_variants(self):
+        # Soft-deleted product with OOS variant
+        deleted_prod = Product.objects.create(
+            name='Deleted Analytics Prod',
+            category=self.category,
+            primary_image='https://example.com/del.jpg',
+            gallery_images=['https://example.com/d1.jpg'],
+            is_published=True,
+            is_deleted=True,
+        )
+        del_var = ProductVariant.objects.create(
+            product=deleted_prod, sku='AN-DEL-0', variant_name='Del', regular_price=Decimal('100.00'), is_active=True
+        )
+        Inventory.objects.create(variant=del_var, quantity=0, low_stock_threshold=5)
+
+        # Unpublished product with low-stock variant
+        unpub_prod = Product.objects.create(
+            name='Unpub Analytics Prod',
+            category=self.category,
+            primary_image='https://example.com/unp.jpg',
+            gallery_images=['https://example.com/u1.jpg'],
+            is_published=False,
+            is_deleted=False,
+        )
+        unp_var = ProductVariant.objects.create(
+            product=unpub_prod, sku='AN-UNP-2', variant_name='Unp', regular_price=Decimal('100.00'), is_active=True
+        )
+        Inventory.objects.create(variant=unp_var, quantity=2, low_stock_threshold=5)
+
+        # Inactive category with OOS variant
+        inactive_cat = Category.objects.create(name='Inactive Analytics Cat', is_active=False)
+        inact_cat_prod = Product.objects.create(
+            name='InactCat Prod',
+            category=inactive_cat,
+            primary_image='https://example.com/ic.jpg',
+            gallery_images=['https://example.com/ic1.jpg'],
+            is_published=True,
+        )
+        ic_var = ProductVariant.objects.create(
+            product=inact_cat_prod, sku='AN-IC-0', variant_name='IC', regular_price=Decimal('100.00'), is_active=True
+        )
+        Inventory.objects.create(variant=ic_var, quantity=0, low_stock_threshold=5)
+
+        # Inactive variant on active product
+        inact_var = ProductVariant.objects.create(
+            product=self.product, sku='AN-INACT-0', variant_name='Dead', regular_price=Decimal('100.00'), is_active=False
+        )
+        Inventory.objects.create(variant=inact_var, quantity=0, low_stock_threshold=5)
+
+        cache.clear()
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.get(reverse('admin-dashboard-metrics'))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        inv_kpis = res.data['data']['inventory']
+        self.assertEqual(inv_kpis['low_stock_variants'], 1)
+        self.assertEqual(inv_kpis['out_of_stock_variants'], 1)
+
+    def test_replacement_orders_keep_revenue_while_refund_returns_remain_excluded(self):
+        rep_order = self._create_order(
+            order_status=Order.OrderStatus.RETURNED,
+            payment_method=Order.PaymentMethod.WALLET,
+            payment_status=Order.PaymentStatus.COMPLETED,
+            grand_total=Decimal('1000.00'),
+        )
+        ReturnRequest.objects.create(
+            order=rep_order,
+            user=self.customer,
+            return_type=ReturnRequest.ReturnType.REPLACEMENT,
+            reason_type=ReturnRequest.ReturnReason.DAMAGED,
+            reason='Broken glass replacement unit.',
+            status=ReturnRequest.ReturnStatus.APPROVED,
+        )
+
+        ref_order = self._create_order(
+            order_status=Order.OrderStatus.RETURNED,
+            payment_method=Order.PaymentMethod.WALLET,
+            payment_status=Order.PaymentStatus.REFUNDED,
+            grand_total=Decimal('500.00'),
+        )
+        ReturnRequest.objects.create(
+            order=ref_order,
+            user=self.customer,
+            return_type=ReturnRequest.ReturnType.REFUND,
+            reason_type=ReturnRequest.ReturnReason.DAMAGED,
+            reason='Broken glass refund unit.',
+            status=ReturnRequest.ReturnStatus.APPROVED,
+        )
+
+        cache.clear()
+        self.client.force_authenticate(user=self.admin)
+        metrics_res = self.client.get(reverse('admin-dashboard-metrics'))
+        self.assertEqual(metrics_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(metrics_res.data['data']['revenue']['booked_sales'], '1000.00')
+        self.assertEqual(metrics_res.data['data']['revenue']['collected_cash'], '1000.00')
+        self.assertEqual(metrics_res.data['data']['orders']['returned_orders'], 2)
+
+        chart_res = self.client.get(f"{reverse('admin-dashboard-sales-chart')}?timeline=week")
+        self.assertEqual(chart_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(chart_res.data['data']['summary']['total_revenue'], '1000.00')
+        self.assertEqual(chart_res.data['data']['summary']['total_orders'], 1)

@@ -175,6 +175,84 @@ class CartAPITestCase(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(cart.items.count(), 0)
 
+    def test_get_cart_excludes_unavailable_items_from_totals_and_flags_them(self):
+        cart, _ = Cart.objects.get_or_create(user=self.customer)
+        deleted_prod = Product.objects.create(
+            name="Deleted Sony",
+            category=self.category,
+            primary_image="https://example.com/del.jpg",
+            gallery_images=["https://example.com/d1.jpg", "https://example.com/d2.jpg"],
+            is_published=True,
+            is_deleted=True,
+        )
+        deleted_var = ProductVariant.objects.create(
+            product=deleted_prod,
+            sku="SONY-DEL-BLK",
+            variant_name="Black",
+            regular_price=Decimal("500.00"),
+            is_active=True,
+        )
+        Inventory.objects.create(variant=deleted_var, quantity=10, reserved_quantity=0)
+
+        inactive_var = ProductVariant.objects.create(
+            product=self.product,
+            sku="SONY-INACT",
+            variant_name="Silver",
+            regular_price=Decimal("200.00"),
+            is_active=False,
+        )
+        Inventory.objects.create(variant=inactive_var, quantity=5, reserved_quantity=0)
+
+        active_ci = CartItem.objects.create(cart=cart, variant=self.variant, quantity=2)
+        del_ci = CartItem.objects.create(cart=cart, variant=deleted_var, quantity=1)
+        inact_ci = CartItem.objects.create(cart=cart, variant=inactive_var, quantity=3)
+
+        self.client.force_authenticate(user=self.customer)
+        res = self.client.get(reverse('cart-detail'))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.data['data']
+        self.assertEqual(data['total_items'], 2)
+        self.assertEqual(Decimal(data['subtotal']), Decimal('700.00'))
+
+        by_id = {item['id']: item for item in data['items']}
+        self.assertTrue(by_id[active_ci.id]['is_available'])
+        self.assertTrue(by_id[active_ci.id]['is_in_stock'])
+        self.assertEqual(by_id[active_ci.id]['available_stock'], 10)
+        for bad_id in (del_ci.id, inact_ci.id):
+            self.assertFalse(by_id[bad_id]['is_available'])
+            self.assertFalse(by_id[bad_id]['is_in_stock'])
+            self.assertEqual(by_id[bad_id]['available_stock'], 0)
+
+        cart.items.all().delete()
+        empty_res = self.client.get(reverse('cart-detail'))
+        self.assertEqual(empty_res.data['data']['total_items'], 0)
+        self.assertEqual(empty_res.data['data']['subtotal'], '0')
+
+    def test_add_to_cart_respects_other_shoppers_redis_holds_on_sync(self):
+        from django.core.cache import cache
+        from catalog.utils import get_redis_stock_key
+
+        cache.clear()
+        url = reverse('cart-item-create')
+
+        # Customer A adds 8 of 10 units -> Redis drops to 2
+        self.client.force_authenticate(user=self.customer)
+        r1 = self.client.post(url, {'variant_id': self.variant.id, 'quantity': 8}, format='json')
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(cache.get(get_redis_stock_key(self.variant.sku)), 2)
+
+        # Inventory save signal must NOT wipe Customer A's 8-unit hold
+        self.inventory.save(update_fields=['updated_at'])
+        self.assertEqual(cache.get(get_redis_stock_key(self.variant.sku)), 2)
+
+        # Customer B trying 3 units is blocked, but 2 units succeeds
+        self.client.force_authenticate(user=self.other_customer)
+        r_over = self.client.post(url, {'variant_id': self.variant.id, 'quantity': 3}, format='json')
+        self.assertEqual(r_over.status_code, status.HTTP_400_BAD_REQUEST)
+        r_ok = self.client.post(url, {'variant_id': self.variant.id, 'quantity': 2}, format='json')
+        self.assertEqual(r_ok.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(cache.get(get_redis_stock_key(self.variant.sku)), 0)
+
 
 class WishlistAPITestCase(APITestCase):
     """

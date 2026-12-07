@@ -61,6 +61,39 @@ class AdminReturnModerateView(APIView):
 
             if new_status == ReturnRequest.ReturnStatus.APPROVED:
 
+                is_replacement = return_request.return_type == ReturnRequest.ReturnType.REPLACEMENT
+                unsellable_reasons = [
+                    ReturnRequest.ReturnReason.DAMAGED,
+                    ReturnRequest.ReturnReason.DEFECTIVE,
+                    ReturnRequest.ReturnReason.WRONG_ITEM,
+                ]
+
+                if admin_restock_override is not None:
+                    should_restock = admin_restock_override
+                else:
+                    should_restock = return_request.reason_type not in unsellable_reasons
+
+                order_items = list(order.items.select_related('variant__inventory').order_by('variant_id'))
+                locked_inventories = {}
+                needed_by_inv = {}
+                for item in order_items:
+                    if item.variant and hasattr(item.variant, 'inventory'):
+                        inv_id = item.variant.inventory.id
+                        if inv_id not in locked_inventories:
+                            locked_inventories[inv_id] = Inventory.objects.select_for_update().get(id=inv_id)
+                        if is_replacement and not should_restock:
+                            needed_by_inv[inv_id] = needed_by_inv.get(inv_id, 0) + item.quantity
+                            inv = locked_inventories[inv_id]
+                            if inv.available_quantity < needed_by_inv[inv_id]:
+                                transaction.set_rollback(True)
+                                return Response(
+                                    {
+                                        "success": False,
+                                        "message": f"Insufficient stock to ship replacement for '{item.sku_snapshot}'. Available: {inv.available_quantity}, required: {needed_by_inv[inv_id]}."
+                                    },
+                                    status=status.HTTP_400_BAD_REQUEST
+                                )
+
                 if return_request.return_type == ReturnRequest.ReturnType.REFUND:
                     if order.grand_total > Decimal('0.00'):
                         wallet, _ = Wallet.objects.select_for_update().get_or_create(user=order.user)
@@ -73,17 +106,43 @@ class AdminReturnModerateView(APIView):
                     order.payment_status = Order.PaymentStatus.REFUNDED
                     order.save(update_fields=['payment_status'])
 
-                unsellable_reasons = [ReturnRequest.ReturnReason.DAMAGED, ReturnRequest.ReturnReason.DEFECTIVE]
-
-                if admin_restock_override is not None:
-                    should_restock = admin_restock_override
-                else:
-                    should_restock = return_request.reason_type not in unsellable_reasons
-
-                if should_restock:
-                    for item in order.items.select_related('variant__inventory').all():
+                if is_replacement:
+                    for item in order_items:
                         if item.variant and hasattr(item.variant, 'inventory'):
-                            inv = Inventory.objects.select_for_update().get(id=item.variant.inventory.id)
+                            inv = locked_inventories[item.variant.inventory.id]
+                            if should_restock:
+                                InventoryTransaction.objects.create(
+                                    inventory=inv,
+                                    transaction_type=InventoryTransaction.TransactionType.RETURN_RESTOCK,
+                                    quantity=item.quantity,
+                                    balance_after=inv.quantity + item.quantity,
+                                    reference_id=order.order_number,
+                                    description=f"Sellable return received for replacement on order {order.order_number}"
+                                )
+                                InventoryTransaction.objects.create(
+                                    inventory=inv,
+                                    transaction_type=InventoryTransaction.TransactionType.ORDER_FULFILLED,
+                                    quantity=-item.quantity,
+                                    balance_after=inv.quantity,
+                                    reference_id=order.order_number,
+                                    description=f"Replacement unit dispatched for order {order.order_number}"
+                                )
+                            else:
+                                inv.quantity -= item.quantity
+                                inv.save(update_fields=['quantity', 'updated_at'])
+                                InventoryTransaction.objects.create(
+                                    inventory=inv,
+                                    transaction_type=InventoryTransaction.TransactionType.ORDER_FULFILLED,
+                                    quantity=-item.quantity,
+                                    balance_after=inv.quantity,
+                                    reference_id=order.order_number,
+                                    description=f"Replacement shipped for approved return on order {order.order_number}"
+                                )
+                    items_restocked = should_restock
+                elif should_restock:
+                    for item in order_items:
+                        if item.variant and hasattr(item.variant, 'inventory'):
+                            inv = locked_inventories[item.variant.inventory.id]
                             inv.quantity += item.quantity
                             inv.save(update_fields=['quantity', 'updated_at'])
 
@@ -95,8 +154,6 @@ class AdminReturnModerateView(APIView):
                                 reference_id=order.order_number,
                                 description=f"Restocked from approved return for order {order.order_number}"
                             )
-
-                            # release_redis_stock(sku=item.sku_snapshot, quantity=item.quantity)
                         items_restocked = True
                 else:
                     items_restocked = False
@@ -107,14 +164,24 @@ class AdminReturnModerateView(APIView):
                     ReturnRequest.ReturnReason.WRONG_ITEM,
                 ]
 
-                if return_request.reason_type in merchant_fault_reasons and order.coupon_id:
+                if (
+                    return_request.return_type == ReturnRequest.ReturnType.REFUND
+                    and return_request.reason_type in merchant_fault_reasons
+                    and order.coupon_id
+                ):
                     CouponUsage.objects.filter(order=order, user=order.user).delete()
                     Coupon.objects.filter(id=order.coupon_id, times_used__gt=0).update(times_used=models.F('times_used') - 1)
 
                 order.status = Order.OrderStatus.RETURNED
                 order.save(update_fields=['status', 'updated_at'])
 
-                milestone_msg = f"Return approved by admin. Items {'restocked' if items_restocked else 'written off / discarded (damaged)'}."
+                if is_replacement:
+                    milestone_msg = (
+                        "Replacement approved by admin. "
+                        f"{'Sellable return exchanged (net stock unchanged).' if items_restocked else 'Replacement unit dispatched; returned item written off.'}"
+                    )
+                else:
+                    milestone_msg = f"Return approved by admin. Items {'restocked' if items_restocked else 'written off / discarded (damaged)'}."
                 if admin_notes:
                     milestone_msg += f" Note: {admin_notes}"
 

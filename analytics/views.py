@@ -54,8 +54,12 @@ class AdminDashboardMetricsView(APIView):
 
         valid_orders = (
             Order.objects.filter(date_filter)
-            .exclude(status__in=[Order.OrderStatus.CANCELLED, Order.OrderStatus.RETURNED])
+            .exclude(status=Order.OrderStatus.CANCELLED)
             .exclude(payment_status__in=[Order.PaymentStatus.FAILED, Order.PaymentStatus.REFUNDED])
+            .filter(
+                ~models.Q(status=Order.OrderStatus.RETURNED)
+                | models.Q(return_request__return_type=ReturnRequest.ReturnType.REPLACEMENT)
+            )
         )
 
         booked_sales_agg = valid_orders.aggregate(total=models.Sum('grand_total'))
@@ -159,8 +163,12 @@ class AdminDashboardSalesChartView(APIView):
         now = timezone.now()
 
         valid_orders = (
-            Order.objects.exclude(status__in=[Order.OrderStatus.CANCELLED, Order.OrderStatus.RETURNED])
+            Order.objects.exclude(status=Order.OrderStatus.CANCELLED)
             .exclude(payment_status__in=[Order.PaymentStatus.FAILED, Order.PaymentStatus.REFUNDED])
+            .filter(
+                ~models.Q(status=Order.OrderStatus.RETURNED)
+                | models.Q(return_request__return_type=ReturnRequest.ReturnType.REPLACEMENT)
+            )
         )
 
         chart_data = []

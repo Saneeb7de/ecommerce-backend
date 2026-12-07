@@ -635,3 +635,194 @@ class OrderRegressionAPITestCase(APITestCase):
         self.assertEqual(res_from_return_req.status_code, status.HTTP_400_BAD_REQUEST)
         return_requested_order.refresh_from_db()
         self.assertEqual(return_requested_order.status, Order.OrderStatus.RETURN_REQUESTED)
+
+    def test_selective_checkout_coupon_min_spend_clean_error_and_redis_hold_preservation(self):
+        from catalog.utils import get_redis_stock_key, sync_stock_to_redis
+
+        variant_b = ProductVariant.objects.create(
+            product=self.product,
+            sku='REG-SPK-B',
+            variant_name='White',
+            regular_price=Decimal('400.00'),
+            sale_price=Decimal('400.00'),
+            is_active=True,
+        )
+        inv_b = Inventory.objects.create(variant=variant_b, quantity=5, reserved_quantity=0)
+        ci_b = CartItem.objects.create(cart=self.cart, variant=variant_b, quantity=1)
+
+        other_shopper = User.objects.create_user(
+            email='orders.reg.other@example.com',
+            name='Other Shopper',
+            password='Password123!',
+            role=User.Role.CUSTOMER,
+            is_verified=True,
+        )
+        other_cart, _ = Cart.objects.get_or_create(user=other_shopper)
+        CartItem.objects.create(cart=other_cart, variant=variant_b, quantity=3)
+        sync_stock_to_redis(variant_b.sku, 5)
+        self.assertEqual(cache.get(get_redis_stock_key(variant_b.sku)), 1)
+
+        Coupon.objects.create(
+            code='SEL800',
+            discount_type=Coupon.DiscountType.FLAT,
+            discount_value=Decimal('50.00'),
+            min_order_amount=Decimal('800.00'),
+            end_date=timezone.now() + timedelta(days=7),
+            is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.customer)
+        preview_res = self.client.post(
+            reverse('order-checkout-preview'),
+            {'coupon_code': 'SEL800', 'cart_item_ids': [ci_b.id]},
+            format='json',
+        )
+        self.assertEqual(preview_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('800.00', preview_res.data['message'])
+        self.assertNotIn('ErrorDetail', preview_res.data['message'])
+
+        # Selective checkout orders only ci_b (keeps self.variant in cart & preserves other_shopper's 3-unit hold)
+        co_res = self.client.post(
+            reverse('order-create-list'),
+            {'address_id': self.address.id, 'payment_method': Order.PaymentMethod.COD, 'cart_item_ids': [ci_b.id]},
+            format='json',
+        )
+        self.assertEqual(co_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(self.cart.items.count(), 1)
+        self.assertEqual(self.cart.items.first().variant_id, self.variant.id)
+        self.assertEqual(cache.get(get_redis_stock_key(variant_b.sku)), 1)
+
+        # Cancelling restores DB stock (4 -> 5) and sets Redis to 5 - 3 = 2 without double-counting
+        order_num = co_res.data['data']['order_number']
+        cancel_res = self.client.post(
+            reverse('order-cancel', kwargs={'identifier': order_num}),
+            {'reason': 'Changed mind'},
+            format='json',
+        )
+        self.assertEqual(cancel_res.status_code, status.HTTP_200_OK)
+        inv_b.refresh_from_db()
+        self.assertEqual(inv_b.quantity, 5)
+        self.assertEqual(cache.get(get_redis_stock_key(variant_b.sku)), 2)
+
+    def test_inactive_wallet_blocks_checkout_but_allows_cancellation_refund(self):
+        self.wallet.credit(Decimal('2000.00'), source=WalletTransaction.TransactionSource.TOP_UP, reference_id='TOP_REG')
+        self.wallet.is_active = False
+        self.wallet.save(update_fields=['is_active'])
+
+        self.client.force_authenticate(user=self.customer)
+        co_res = self.client.post(
+            reverse('order-create-list'),
+            {'address_id': self.address.id, 'payment_method': Order.PaymentMethod.WALLET},
+            format='json',
+        )
+        self.assertEqual(co_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Order.objects.count(), 0)
+
+        # Pre-existing paid wallet order still receives refund credit on cancellation
+        paid_order = self._create_order(
+            order_status=Order.OrderStatus.CONFIRMED,
+            payment_method=Order.PaymentMethod.WALLET,
+            payment_status=Order.PaymentStatus.COMPLETED,
+        )
+        cancel_res = self.client.post(
+            reverse('order-cancel', kwargs={'identifier': paid_order.order_number}),
+            {'reason': 'Refund onto disabled wallet'},
+            format='json',
+        )
+        self.assertEqual(cancel_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(cancel_res.data['data']['refund_issued'])
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, Decimal('3180.00'))
+
+    def test_razorpay_retry_payment_validation_stale_cleanup_and_midflight_race(self):
+        from orders.models import PaymentTransaction
+
+        self.client.force_authenticate(user=self.customer)
+
+        cod_order = self._create_order(payment_method=Order.PaymentMethod.COD, payment_status=Order.PaymentStatus.PENDING)
+        self.assertEqual(
+            self.client.post(reverse('order-retry-payment', kwargs={'identifier': cod_order.order_number}), {}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        cancelled_rzp = self._create_order(
+            order_status=Order.OrderStatus.CANCELLED,
+            payment_method=Order.PaymentMethod.RAZORPAY,
+            payment_status=Order.PaymentStatus.FAILED,
+        )
+        self.assertEqual(
+            self.client.post(reverse('order-retry-payment', kwargs={'identifier': cancelled_rzp.order_number}), {}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        pending_rzp = self._create_order(
+            order_status=Order.OrderStatus.PENDING,
+            payment_method=Order.PaymentMethod.RAZORPAY,
+            payment_status=Order.PaymentStatus.PENDING,
+        )
+        PaymentTransaction.objects.create(
+            order=pending_rzp,
+            payment_method=Order.PaymentMethod.RAZORPAY,
+            razorpay_order_id='rzp_old_1',
+            amount=pending_rzp.grand_total,
+            status=PaymentTransaction.TransactionStatus.INITIATED,
+        )
+
+        with patch('orders.views.razorpay_client.order.create', return_value={'id': 'rzp_retry_2'}):
+            retry_res = self.client.post(
+                reverse('order-retry-payment', kwargs={'identifier': pending_rzp.order_number}),
+                {},
+                format='json',
+            )
+        self.assertEqual(retry_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(retry_res.data['data']['razorpay_order_id'], 'rzp_retry_2')
+        txns = list(PaymentTransaction.objects.filter(order=pending_rzp).order_by('id').values_list('razorpay_order_id', 'status'))
+        self.assertEqual(txns, [('rzp_old_1', 'FAILED'), ('rzp_retry_2', 'INITIATED')])
+
+        # Simulated concurrent cancel while calling Razorpay must abort without saving orphan session
+        def cancel_midflight(*args, **kwargs):
+            Order.objects.filter(id=pending_rzp.id).update(
+                status=Order.OrderStatus.CANCELLED,
+                payment_status=Order.PaymentStatus.FAILED,
+            )
+            return {'id': 'rzp_race_3'}
+
+        with patch('orders.views.razorpay_client.order.create', side_effect=cancel_midflight):
+            race_res = self.client.post(
+                reverse('order-retry-payment', kwargs={'identifier': pending_rzp.order_number}),
+                {},
+                format='json',
+            )
+        self.assertEqual(race_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(PaymentTransaction.objects.filter(razorpay_order_id='rzp_race_3').exists())
+        self.assertEqual(
+            PaymentTransaction.objects.get(razorpay_order_id='rzp_retry_2').status,
+            PaymentTransaction.TransactionStatus.INITIATED,
+        )
+
+    def test_is_returnable_anchored_to_earliest_delivery_milestone(self):
+        from orders.models import OrderTrackingMilestone
+
+        # Delivered 9 days ago: later order.save() + second DELIVERED milestone must NOT reset 7-day clock
+        old_order = self._create_order(
+            order_status=Order.OrderStatus.DELIVERED,
+            payment_method=Order.PaymentMethod.COD,
+            payment_status=Order.PaymentStatus.COMPLETED,
+        )
+        m_orig = OrderTrackingMilestone.objects.create(order=old_order, status=Order.OrderStatus.DELIVERED, notes='Delivered')
+        OrderTrackingMilestone.objects.filter(id=m_orig.id).update(timestamp=timezone.now() - timedelta(days=9))
+        OrderTrackingMilestone.objects.create(order=old_order, status=Order.OrderStatus.DELIVERED, notes='Return rejected')
+        old_order.save()
+        self.assertFalse(old_order.is_returnable)
+
+        # Boundary: 7 days + 2 hours ago is expired, 6 days ago is still returnable
+        boundary_order = self._create_order(order_status=Order.OrderStatus.DELIVERED)
+        m_bound = OrderTrackingMilestone.objects.create(order=boundary_order, status=Order.OrderStatus.DELIVERED)
+        OrderTrackingMilestone.objects.filter(id=m_bound.id).update(timestamp=timezone.now() - timedelta(days=7, hours=2))
+        self.assertFalse(boundary_order.is_returnable)
+
+        recent_order = self._create_order(order_status=Order.OrderStatus.DELIVERED)
+        m_rec = OrderTrackingMilestone.objects.create(order=recent_order, status=Order.OrderStatus.DELIVERED)
+        OrderTrackingMilestone.objects.filter(id=m_rec.id).update(timestamp=timezone.now() - timedelta(days=6))
+        recent_order.save()
+        self.assertTrue(recent_order.is_returnable)
