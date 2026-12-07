@@ -17,6 +17,9 @@ from django.template.loader import render_to_string
 from django.db import transaction
 from rest_framework.throttling import ScopedRateThrottle
 import time
+from rest_framework.parsers import FormParser, MultiPartParser
+
+from config.media import MediaConfigError, MediaUploadError, MediaValidationError, upload_image
 
 from .models import User, Address
 from .serializers import UserRegistrationSerializer, OTPSendSerializer, OTPVerifySerializer, LoginSerializer, ForgotPasswordSerializer, ResetPasswordSerializer, UserProfileSerializer, ChangePasswordSerializer, AddressSerializer
@@ -971,3 +974,36 @@ class AdminCustomerStatusView(APIView):
         )
 
 
+class CustomerProfileImageUploadView(APIView):
+    """
+    POST /api/v1/customer/profile/image
+    Uploads and validates a customer avatar image via Cloudinary and saves User.profile_image.
+    """
+    permission_classes = [IsCustomer]
+    parser_classes = [MultiPartParser, FormParser]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'media_upload'
+
+    def post(self, request):
+        try:
+            data = upload_image(request.FILES.get('image'), folder='ecommerce/profiles')
+        except MediaValidationError as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except (MediaConfigError, MediaUploadError) as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        request.user.profile_image = data['url']
+        request.user.save(update_fields=['profile_image', 'updated_at'])
+
+        return Response(
+            {
+                "success": True,
+                "message": "Profile image updated successfully.",
+                "data": {
+                    "profile_image": request.user.profile_image,
+                    "public_id": data['public_id'],
+                    "user": UserProfileSerializer(request.user).data,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )

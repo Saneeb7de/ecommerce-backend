@@ -7,6 +7,10 @@ from decimal import Decimal
 from django.db import transaction, IntegrityError
 from django.db.models import Q, F, Min, Case, When, DecimalField
 from django.core.cache import cache
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.throttling import ScopedRateThrottle
+
+from config.media import MediaConfigError, MediaUploadError, MediaValidationError, delete_image, upload_image
 
 from users.permissions import IsAdmin
 from users.pagination import StandardResultsSetPagination
@@ -689,3 +693,48 @@ class AdminInventoryTransactionListView(APIView):
         paginated_txns = paginator.paginate_queryset(queryset, request)
         serializer = InventoryTransactionSerializer(paginated_txns, many=True)
         return paginator.get_paginated_response(serializer.data)
+
+
+class AdminImageUploadView(APIView):
+    permission_classes = [IsAdmin]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'media_upload'
+
+    ALLOWED_FOLDERS = {
+        'products': 'ecommerce/products',
+        'categories': 'ecommerce/categories',
+    }
+
+    def post(self, request):
+        folder_key = str(request.data.get('folder', 'products')).strip().lower()
+        target_folder = self.ALLOWED_FOLDERS.get(folder_key)
+        if not target_folder:
+            return Response(
+                {"success": False, "message": "Invalid folder. Use 'products' or 'categories'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            data = upload_image(request.FILES.get('image'), folder=target_folder)
+        except MediaValidationError as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except (MediaConfigError, MediaUploadError) as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        return Response(
+            {"success": True, "message": "Image uploaded successfully.", "data": data},
+            status=status.HTTP_201_CREATED,
+        )
+
+    def delete(self, request):
+        public_id = request.data.get('public_id') or request.query_params.get('public_id')
+        try:
+            result = delete_image(public_id)
+        except MediaValidationError as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except (MediaConfigError, MediaUploadError) as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        if result == 'not found':
+            return Response({"success": False, "message": "Image not found on CDN."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"success": True, "message": "Image deleted from CDN."}, status=status.HTTP_200_OK)

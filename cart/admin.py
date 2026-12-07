@@ -3,9 +3,6 @@ from .models import Cart, CartItem, Wishlist
 
 
 class CartItemInline(admin.TabularInline):
-    """
-    Shows cart items in a table directly inside the Cart page.
-    """
     model = CartItem
     extra = 0
     fields = ['variant', 'quantity', 'unit_price', 'line_subtotal', 'is_in_stock']
@@ -14,9 +11,6 @@ class CartItemInline(admin.TabularInline):
 
 @admin.register(Cart)
 class CartAdmin(admin.ModelAdmin):
-    """
-    Admin configuration for customer shopping carts.
-    """
     list_display = ['id', 'user_email', 'get_total_items', 'get_subtotal', 'updated_at']
     search_fields = ['user__email', 'user__name']
     readonly_fields = ['get_total_items', 'get_subtotal', 'created_at', 'updated_at']
