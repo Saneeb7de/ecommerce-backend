@@ -189,6 +189,7 @@ REST_FRAMEWORK = {
         'checkout': '10/minute',         # Prevent order spamming / stock exhaustion
         'payment_verify': '10/minute',   # Prevent carding attacks / signature spam
         'invoice_download': '15/minute', # CPU protection against PDF generation spam
+        'media_upload': '30/minute',
     },
 }
 
@@ -245,3 +246,9 @@ STORE_NAME = os.getenv('STORE_NAME', 'E-Commerce Store Pvt Ltd')
 STORE_GSTIN = os.getenv('STORE_GSTIN', '29AAAAA0000A1Z5')
 STORE_ADDRESS = os.getenv('STORE_ADDRESS', 'Bengaluru, Karnataka, India - 560100')
 STORE_SUPPORT_EMAIL = os.getenv('STORE_SUPPORT_EMAIL', 'support@ecommerce.com')
+
+
+# Cloudinary Media Storage
+CLOUDINARY_CLOUD_NAME = os.getenv('CLOUDINARY_CLOUD_NAME', '')
+CLOUDINARY_API_KEY = os.getenv('CLOUDINARY_API_KEY', '')
+CLOUDINARY_API_SECRET = os.getenv('CLOUDINARY_API_SECRET', '')
