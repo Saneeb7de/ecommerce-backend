@@ -1024,3 +1024,138 @@ class CatalogCacheAPITestCase(APITestCase):
         # Never dips below 0 when carts exceed warehouse stock
         sync_stock_to_redis(self.variant.sku, 5)
         self.assertEqual(cache.get(get_redis_stock_key(self.variant.sku)), 0)
+
+
+import io
+from unittest.mock import patch
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from PIL import Image
+
+
+@override_settings(
+    ALLOWED_HOSTS=['*'],
+    CLOUDINARY_CLOUD_NAME='test-cloud',
+    CLOUDINARY_API_KEY='test-key',
+    CLOUDINARY_API_SECRET='test-secret',
+)
+class AdminImageUploadAPITestCase(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(
+            email='upload.admin@example.com',
+            name='Upload Admin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_verified=True,
+        )
+        self.customer = User.objects.create_user(
+            email='upload.customer@example.com',
+            name='Upload Customer',
+            password='Password123!',
+            role=User.Role.CUSTOMER,
+            is_verified=True,
+        )
+        self.url = reverse('admin-image-upload')
+
+    def _make_image(self, fmt='PNG', ext='png', size=(16, 16)):
+        buf = io.BytesIO()
+        Image.new('RGB', size, color=(20, 120, 220)).save(buf, format=fmt)
+        return SimpleUploadedFile(f'sample.{ext}', buf.getvalue(), content_type=f'image/{ext}')
+
+    def test_upload_permissions_and_validation_guards(self):
+        self.assertEqual(
+            self.client.post(self.url, {'image': self._make_image()}, format='multipart').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self.client.post(self.url, {'image': self._make_image()}, format='multipart').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        self.assertEqual(
+            self.client.post(self.url, {'image': self._make_image(), 'folder': '../bad'}, format='multipart').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(self.url, {}, format='multipart').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url,
+                {'image': SimpleUploadedFile('fake.jpg', b'not-an-image', content_type='image/jpeg')},
+                format='multipart',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url,
+                {'image': SimpleUploadedFile('xss.svg', b'<svg></svg>', content_type='image/svg+xml')},
+                format='multipart',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url,
+                {'image': SimpleUploadedFile('huge.png', b'x' * (5 * 1024 * 1024 + 1), content_type='image/png')},
+                format='multipart',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    @override_settings(CLOUDINARY_CLOUD_NAME='', CLOUDINARY_API_KEY='', CLOUDINARY_API_SECRET='')
+    def test_upload_returns_503_when_cloudinary_unconfigured(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(self.url, {'image': self._make_image()}, format='multipart')
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @patch('config.media.cloudinary.uploader.upload')
+    @patch('config.media.cloudinary.uploader.destroy')
+    def test_admin_upload_and_delete_success_and_guards(self, mock_destroy, mock_upload):
+        mock_upload.return_value = {
+            'secure_url': 'https://res.cloudinary.com/test-cloud/image/upload/v1/ecommerce/categories/abc.png',
+            'public_id': 'ecommerce/categories/abc',
+            'width': 16,
+            'height': 16,
+            'format': 'png',
+            'bytes': 120,
+        }
+
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            self.url,
+            {'image': self._make_image(), 'folder': 'categories'},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            res.data['data']['url'],
+            'https://res.cloudinary.com/test-cloud/image/upload/v1/ecommerce/categories/abc.png',
+        )
+        self.assertEqual(mock_upload.call_args.kwargs['folder'], 'ecommerce/categories')
+
+        # Reject deletes outside ecommerce/ prefix
+        self.assertEqual(
+            self.client.delete(self.url, {'public_id': 'other-app/abc'}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Missing CDN asset -> 404
+        mock_destroy.return_value = {'result': 'not found'}
+        self.assertEqual(
+            self.client.delete(self.url, {'public_id': 'ecommerce/categories/missing'}, format='json').status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        # Valid CDN delete -> 200
+        mock_destroy.return_value = {'result': 'ok'}
+        del_res = self.client.delete(self.url, {'public_id': 'ecommerce/categories/abc'}, format='json')
+        self.assertEqual(del_res.status_code, status.HTTP_200_OK)
+        mock_destroy.assert_called_with('ecommerce/categories/abc', resource_type='image', invalidate=True)

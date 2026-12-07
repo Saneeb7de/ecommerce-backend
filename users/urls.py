@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    CustomerProfileImageUploadView,
     RegisterView,
     VerifyOTPView,
     ResendOTPView,
@@ -54,4 +55,6 @@ urlpatterns = [
     path("admin/customers", AdminCustomerListView.as_view(), name="admin-customers-list"),
     path("admin/customers/<int:pk>", AdminCustomerDetailView.as_view(), name="admin-customer-detail"),
     path("admin/customers/<int:pk>/status", AdminCustomerStatusView.as_view(), name="admin-customer-status"),
+
+    path("customer/profile/image", CustomerProfileImageUploadView.as_view(), name="customer-profile-image"),
 ]

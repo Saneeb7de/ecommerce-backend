@@ -480,3 +480,89 @@ class AuthenticationTests(APITestCase):
         blocked_res = self.client.post(url, correct_payload, format="json")
         self.assertEqual(blocked_res.status_code, status.HTTP_403_FORBIDDEN)
         self.assertIn("temporarily locked", blocked_res.data["error"])
+
+
+import io
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from PIL import Image
+
+
+@override_settings(
+    ALLOWED_HOSTS=['*'],
+    CLOUDINARY_CLOUD_NAME='test-cloud',
+    CLOUDINARY_API_KEY='test-key',
+    CLOUDINARY_API_SECRET='test-secret',
+)
+class CustomerProfileImageUploadTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.admin = User.objects.create_user(
+            email='prof.img.admin@example.com',
+            name='Profile Img Admin',
+            password='Password123!',
+            role=User.Role.ADMIN,
+            is_verified=True,
+        )
+        self.customer = User.objects.create_user(
+            email='prof.img.cust@example.com',
+            name='Profile Img Customer',
+            password='Password123!',
+            role=User.Role.CUSTOMER,
+            is_verified=True,
+        )
+        self.url = reverse('customer-profile-image')
+
+    def _make_jpeg(self):
+        buf = io.BytesIO()
+        Image.new('RGB', (16, 16), color=(220, 60, 60)).save(buf, format='JPEG')
+        return SimpleUploadedFile('avatar.jpg', buf.getvalue(), content_type='image/jpeg')
+
+    def test_profile_image_rbac_and_validation(self):
+        self.assertEqual(
+            self.client.post(self.url, {'image': self._make_jpeg()}, format='multipart').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        self.assertEqual(
+            self.client.post(self.url, {'image': self._make_jpeg()}, format='multipart').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(
+            self.client.post(
+                self.url,
+                {'image': SimpleUploadedFile('bad.jpg', b'corrupted', content_type='image/jpeg')},
+                format='multipart',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    @override_settings(CLOUDINARY_CLOUD_NAME='', CLOUDINARY_API_KEY='', CLOUDINARY_API_SECRET='')
+    def test_profile_image_returns_503_when_unconfigured(self):
+        self.client.force_authenticate(user=self.customer)
+        res = self.client.post(self.url, {'image': self._make_jpeg()}, format='multipart')
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @patch('config.media.cloudinary.uploader.upload')
+    def test_profile_image_upload_updates_user_profile(self, mock_upload):
+        expected_url = 'https://res.cloudinary.com/test-cloud/image/upload/v1/ecommerce/profiles/avatar.jpg'
+        mock_upload.return_value = {
+            'secure_url': expected_url,
+            'public_id': 'ecommerce/profiles/avatar',
+            'width': 16,
+            'height': 16,
+            'format': 'jpg',
+            'bytes': 110,
+        }
+
+        self.client.force_authenticate(user=self.customer)
+        res = self.client.post(self.url, {'image': self._make_jpeg()}, format='multipart')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(mock_upload.call_args.kwargs['folder'], 'ecommerce/profiles')
+
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.profile_image, expected_url)
+        self.assertEqual(res.data['data']['profile_image'], expected_url)
