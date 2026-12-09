@@ -4,9 +4,6 @@ from django.db import models
 from django.utils import timezone
 
 class Coupon(models.Model):
-    """Promotional Coupons. Supports percenrage and flat discounts, 
-    minimum spend rules, expiration dates, glaobel / per-usage limits"""
-
     class DiscountType(models.TextChoices):
         PERCENTAGE = 'PERCENTAGE', 'Percentage (%)'
         FLAT = 'FLAT', 'Flat Amount (₹)'
@@ -32,7 +29,6 @@ class Coupon(models.Model):
         return f"{self.code} ({self.discount_type}: {self.discount_value})"
 
     def is_valid_for_cart(self, user, subtotal):
-        """validates if coupon is active. within date window, meets min spend, and user limit."""
         now = timezone.now()
         if not self.is_active:
             return False, "this coupon is no longer active"
@@ -52,7 +48,6 @@ class Coupon(models.Model):
         return True, "Coupon is valid"
 
     def calculate_discount(self, subtotal):
-        """Calculates discount amount respecting maximum discount caps."""
         if self.discount_type == self.DiscountType.PERCENTAGE:
             discount = (subtotal * (self.discount_value / Decimal('100.00'))).quantize(
                 Decimal('0.01'), rounding=ROUND_HALF_UP
@@ -66,8 +61,6 @@ class Coupon(models.Model):
 
 
 class CouponUsage(models.Model):
-    """Audit log tracking each time a customer redeems a coupon on an Order."""
-
     coupon = models.ForeignKey(Coupon, on_delete=models.CASCADE, related_name='usages')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='coupon_usages')
     order = models.ForeignKey('orders.Order', on_delete=models.CASCADE, related_name='coupon_usages', null=True, blank=True)

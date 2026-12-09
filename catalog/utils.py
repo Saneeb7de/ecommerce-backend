@@ -8,7 +8,6 @@ logger = logging.getLogger(__name__)
 STOCK_KEY_PREFIX = "stock:sku:"
 
 def get_redis_stock_key(sku: str) -> str:
-    """Returns  the standardized cache key for variant warehouse stock."""
     return f"{STOCK_KEY_PREFIX}{sku}"
 
 def sync_stock_to_redis(sku: str, available_quantity: int):
@@ -24,12 +23,6 @@ def sync_stock_to_redis(sku: str, available_quantity: int):
     )
 
 def check_and_reserve_redis_stock(sku: str, requested_quantity: int, fallback_available: int) -> bool:
-    """
-    Atomic check-and-decrement in Redis memory.
-    - If stock is sufficient: decrements atomically in RAM in < 0.5ms and returns True.
-    - If stock is exhausted: rolls back the decrement in RAM and returns False.
-    - If Redis is temporarily down: falls back safely to PostgreSQL.
-    """
 
     key = get_redis_stock_key(sku)
 
@@ -51,7 +44,6 @@ def check_and_reserve_redis_stock(sku: str, requested_quantity: int, fallback_av
         return fallback_available >= requested_quantity
 
 def release_redis_stock(sku: str, quantity: int):
-    """Releases previously reserved units  back to Redis (e.g. when an item is removed from cart or order is cancelled.)"""
     key = get_redis_stock_key(sku)
     try:
         if cache.get(key) is not None:

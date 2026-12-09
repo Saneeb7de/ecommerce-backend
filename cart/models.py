@@ -5,10 +5,6 @@ from django.core.validators import MinValueValidator
 
 
 class Cart(models.Model):
-    """
-    Shopping cart container for an authenticated customer.
-    OneToOne relationship ensures each customer has exactly one persistent cart.
-    """
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='cart')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -36,10 +32,6 @@ class Cart(models.Model):
 
 
 class CartItem(models.Model):
-    """
-    Individual line item in the customer's cart.
-    Links directly to ProductVariant (the exact purchasable SKU).
-    """
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name='items')
     variant = models.ForeignKey('catalog.ProductVariant', on_delete=models.CASCADE, related_name='cart_items')
     quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
@@ -59,12 +51,10 @@ class CartItem(models.Model):
 
     @property
     def unit_price(self):
-        """Uses live effective_price (discounted sale price if active, else regular price)."""
         return self.variant.effective_price
 
     @property
     def line_subtotal(self):
-        """Unit price multiplied by quantity."""
         return Decimal(str(self.unit_price)) * self.quantity
 
     @property
@@ -87,11 +77,6 @@ class CartItem(models.Model):
 
 
 class Wishlist(models.Model):
-    """
-    Bookmarked products saved by customer for future purchase.
-    Links to master Product (customer bookmarks the product, chooses color/size later).
-    """
-
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='wishlist_items')
     product = models.ForeignKey('catalog.Product', on_delete=models.CASCADE, related_name='wishlisted_by')
     created_at = models.DateTimeField(auto_now_add=True)

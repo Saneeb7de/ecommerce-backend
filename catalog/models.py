@@ -6,11 +6,6 @@ from decimal import Decimal
 
 
 class Category(models.Model):
-    """
-    Self-referencing Category Tree supporting infinite subcategory nesting.
-    Includes soft-delete (is_active) to preserve product associations.
-    """
-
     name = models.CharField(max_length=100, db_index=True)
     slug = models.SlugField(max_length=120, unique=True, db_index=True)
     description = models.TextField(blank=True, null=True)
@@ -43,11 +38,6 @@ class Category(models.Model):
 
 
 class Product(models.Model):
-    """
-    Master Product entity.
-    Includes primary_image (required) + gallery_images (JSONField array of URLs).
-    Includes soft-delete (is_deleted) and publication visibility controls.
-    """
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name='products')
     name = models.CharField(max_length=255, db_index=True)
     slug = models.SlugField(max_length=280, unique=True, db_index=True)
@@ -83,11 +73,6 @@ class Product(models.Model):
 
 
 class ProductVariant(models.Model):
-    """
-    Purchasable SKU (Stock Keeping Unit).
-    Defines distinct attributes (Color, Size, Storage) and price points.
-    """
-
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='variants')
     sku = models.CharField(max_length=100, unique=True, db_index=True)
     variant_name = models.CharField(max_length=150) # e.g., 'Matte Black / 256GB'
@@ -113,17 +98,11 @@ class ProductVariant(models.Model):
 
     @property
     def effective_price(self):
-        """Returns the discounted price if valid, otherwise regular price"""
         if self.sale_price is not None and self.sale_price > Decimal("0.00"):
             return self.sale_price
         return self.regular_price
 
 class Inventory(models.Model):
-    """
-    Live warehouse inventory snapshot per ProductVariant.
-    Maintains available vs reserved stock to prevent checkout overselling.
-    """
-
     variant = models.OneToOneField(ProductVariant, on_delete=models.CASCADE, related_name='inventory')
     quantity = models.PositiveIntegerField(default=0)  # Physical warehouse stock on hand
     reserved_quantity = models.PositiveIntegerField(default=0) # Locked in active checkouts
@@ -140,7 +119,6 @@ class Inventory(models.Model):
 
     @property
     def available_quantity(self):
-        """Units immediatly available for customers to add to cart or buy."""
         return max(0, self.quantity - self.reserved_quantity)
 
     @property
@@ -152,11 +130,6 @@ class Inventory(models.Model):
         return 0 < self.available_quantity <= self.low_stock_threshold
 
 class InventoryTransaction(models.Model):
-    """
-    Double-entry immutable stock ledger.
-    Every units added, reserved, or shipped must have a transaction record.
-    """
-
     class TransactionType(models.TextChoices):
         PURCHASE_RECEIPT = 'PURCHASE_RECEIPT', 'Stock Received from Supplier'
         ORDER_RESERVED = 'ORDER_RESERVED', 'Stock Reserved for Pending Order'

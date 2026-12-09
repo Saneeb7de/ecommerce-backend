@@ -24,12 +24,6 @@ from .utils import sync_stock_to_redis
 # public browsing
 
 class CustomerCategoryListView(APIView):
-    """
-    GET ...catalog/categories/
-    Public: Returns the full nested category tree (Root categories with their children).
-    Only active categories are included.
-    """
-
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -61,19 +55,6 @@ class CustomerCategoryListView(APIView):
 
 
 class CustomerProductListView(APIView):
-    """
-    .../catalog/products/
-    Public: List published, non-deleted products with filtering, search, sorting  & pagination.
-
-    Supported Query params:
-    - ?search=iphone          (Search in name, brand, description)
-    - ?category=electronics   (Filter by category slug or id)
-    - ?brand=Apple            (Filter by brand)
-    - ?min_price=50000        (Filter by minimum variant price)
-    - ?max_price=100000       (Filter by maximum variant price)
-    - ?sort=price_asc         (price_asc | price_desc | name_asc | name_desc | newest)
-    - ?page=1&page_size=10    (Pagination)
-    """
 
     permission_classes = [AllowAny]
 
@@ -147,11 +128,6 @@ class CustomerProductListView(APIView):
         return paginator.get_paginated_response(serializer.data)
 
 class CustomerProductDetailView(APIView):
-    """
-    GET ..../catalog/products/<slug>/
-    Public: Retrieve full product details including variants and stock status by slug.
-    """
-
     permission_classes = [AllowAny]
 
     def get(self, request, slug):
@@ -190,10 +166,6 @@ class CustomerProductDetailView(APIView):
         )
 
 class CustomerFeaturedProductsView(APIView):
-    """
-    GET ..../catalog/products/featured/
-    Public: Retrieve featured products for homepage / hero banners.
-    """
     permission_classes = [AllowAny]
 
     def get(self, request):
@@ -232,11 +204,6 @@ class CustomerFeaturedProductsView(APIView):
 
 # SECTION 2: ADMIN CATEGORY MANAGEMENT
 class AdminCategoryListCreateView(APIView):
-    """
-    GET  /api/v1/admin/categories/ -> Paginated flat list of categories with search
-    POST /api/v1/admin/categories/ -> Create a new category
-    """
-
     permission_classes = [IsAdmin]
 
     def get(self, request):
@@ -283,13 +250,6 @@ class AdminCategoryListCreateView(APIView):
 
 
 class AdminCategoryDetailView(generics.RetrieveUpdateDestroyAPIView):
-    """
-    GET    /api/v1/admin/categories/<id>/ -> Retrieve category
-    PUT    /api/v1/admin/categories/<id>/ -> Update full category
-    PATCH  /api/v1/admin/categories/<id>/ -> Update partial category
-    DELETE /api/v1/admin/categories/<id>/ -> Soft-delete category (is_active = False)
-    """
-
     queryset = Category.objects.select_related('parent')
     serializer_class = CategorySerializer
     permission_classes = [IsAdmin]
@@ -301,7 +261,6 @@ class AdminCategoryDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     # ⚠️ CRITICAL: You MUST override perform_destroy!
     def perform_destroy(self, instance):
-        """Soft-delete instead of permanent database deletion."""
         instance.is_active = False
         instance.save(update_fields=['is_active', 'updated_at'])
         # 💡 Purge cached category tree on delete:
@@ -309,11 +268,6 @@ class AdminCategoryDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 
 class AdminProductListCreateView(APIView):
-    """
-    GET  /api/v1/admin/products/ -> List all products (includes soft-deleted & unpublished)
-    POST /api/v1/admin/products/ -> Create a new master product (enforces minimum 3 photos)
-    """
-
     permission_classes = [IsAdmin]
 
     def get(self, request):
@@ -362,12 +316,6 @@ class AdminProductListCreateView(APIView):
         )
 
 class AdminProductDetailView(APIView):
-    """
-    GET    /api/v1/admin/products/<id>/ -> Retrieve product details
-    PUT    /api/v1/admin/products/<id>/ -> Update product (supports partial updates)
-    PATCH  /api/v1/admin/products/<id>/ -> Delegates to PUT
-    DELETE /api/v1/admin/products/<id>/ -> Soft-delete product (is_deleted = True)
-    """
     permission_classes = [IsAdmin]
 
     def get_object(self, pk):
@@ -412,10 +360,6 @@ class AdminProductDetailView(APIView):
 
 
 class AdminProductVariantListCreateView(APIView):
-    """
-    POST /api/v1/admin/products/<product_id>/variants/
-    Creates a new variant for a product AND automatically initializes its Inventory record.
-    """
     permission_classes = [IsAdmin]
 
     def get(self, request, product_id):
@@ -503,13 +447,6 @@ class AdminProductVariantListCreateView(APIView):
 
 
 class AdminProductVariantDetailView(APIView):
-    """
-    GET    /api/v1/admin/variants/<id>/ -> Retrieve variant details
-    PUT    /api/v1/admin/variants/<id>/ -> Update variant (supports partial updates)
-    PATCH  /api/v1/admin/variants/<id>/ -> Delegates to PUT
-    DELETE /api/v1/admin/variants/<id>/ -> Deactivate variant (is_active = False)
-    """
-
     permission_classes = [IsAdmin]
 
     def get_object(self, pk):
@@ -550,21 +487,6 @@ class AdminProductVariantDetailView(APIView):
 
 
 class AdminInventoryStockAdjustView(APIView):
-    """
-    POST /api/v1/admin/inventory/adjust/
-    Fintech/Double-Entry Ledger Pattern:
-    Adjust warehouse stock with pessimistic locking (select_for_update)
-    and an immutable InventoryTransaction record.
-    Payload:
-    {
-        "sku": "IPHONE15-BLK-128",
-        "adjustment_quantity": 50,  // Positive (+50 for arrival) or Negative (-5 for damage)
-        "transaction_type": "PURCHASE_RECEIPT", // or MANUAL_ADJUSTMENT, RETURN_RESTOCK
-        "reference_id": "PO-99214",
-        "description": "Supplier shipment received"
-    }
-    """
-
     permission_classes = [IsAdmin]
 
     @transaction.atomic
@@ -668,14 +590,6 @@ class AdminInventoryStockAdjustView(APIView):
 
 
 class AdminInventoryTransactionListView(APIView):
-    """
-    GET /api/v1/admin/inventory/transactions/
-    Audit Trail: Lists historical ledger transactions with filters & pagination.
-    Supported Query Params:
-    - ?sku=IPHONE15-BLK-128
-    - ?type=PURCHASE_RECEIPT
-    - ?page=1
-    """
     permission_classes = [IsAdmin]
 
     def get(self, request):

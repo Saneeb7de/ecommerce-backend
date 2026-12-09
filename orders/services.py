@@ -4,18 +4,6 @@ from promotions.models import Coupon
 
 
 class PricingEngine:
-    """
-    Core Checkout Pricing & Tax Calculation Engine.
-    Handles:
-    - Line item calculations & live warehouse stock verification
-    - Subtotal calculation
-    - Tiered shipping fee (Free for orders >= ₹1,000, else ₹100)
-    - 18% GST tax calculation on net taxable amount
-    - Grand total calculation
-    - Cash on Delivery (COD) limit enforcement (Max ₹50,000)
-    - Coupon discounts (via database-managed Coupon records)
-    """
-
     FREE_SHIPPING_THRESHOLD = Decimal('1000.00')
     STANDARD_SHIPPING_FEE = Decimal('100.00')
     TAX_RATE = Decimal('0.18')       # 18% GST

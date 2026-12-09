@@ -2,11 +2,6 @@ from django.db import models
 
 
 class EmailTemplate(models.Model):
-    """
-    Centralized database-backed email templates editable from Django Super Admin.
-    Allows changing email subjects, body copy, festival banners, or promotional
-    announcements without server restarts or redeployment.
-    """
     class TemplateKey(models.TextChoices):
         # Order Milestones
         ORDER_CONFIRMATION = 'ORDER_CONFIRMATION', 'Order Confirmation'

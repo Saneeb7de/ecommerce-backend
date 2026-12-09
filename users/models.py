@@ -2,7 +2,6 @@ from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 
 class UserManager(BaseUserManager):
-    """Custom user manager where email is the unique identifier for auth."""
     def create_user(self, email, name, password=None, **extra_fields):
         if not email:
             raise ValueError("The email must be set")
@@ -31,10 +30,6 @@ class UserManager(BaseUserManager):
         return self.create_user(email, name, password, **extra_fields)
 
 class User(AbstractBaseUser, PermissionsMixin):
-    """
-    Unified identity model strictly for Customers and Administrators.
-    Supports local email/password and Google OAuth2 Single Sign-On.
-    """
     class Role(models.TextChoices):
         CUSTOMER = 'CUSTOMER', 'Customer'
         ADMIN = 'ADMIN', 'Administrator'
@@ -76,9 +71,6 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class Address(models.Model):
-    """
-    Customer saved shipping and delivery addresses
-    """
     class AddressType(models.TextChoices):
         HOME = 'HOME', 'Home'
         WORK = 'WORK', 'Work'
@@ -108,11 +100,6 @@ class Address(models.Model):
 
 
 class AuditLog(models.Model):
-    """
-    Immutable audit log for security, compliance (SOC-2 / PCI-DSS),
-    and forensic tracking of authentication and administrative actions.
-    """
-
     class Action(models.TextChoices):
         LOGIN_SUCCESS = 'LOGIN_SUCCESS', 'Login Success'
         LOGIN_FAILED = 'LOGIN_FAILED', 'Login Failed'

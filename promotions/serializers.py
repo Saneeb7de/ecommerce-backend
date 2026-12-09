@@ -93,10 +93,7 @@ class AdminCouponDetailSerializer(serializers.ModelSerializer):
         return CouponUsageSerializer(recent, many=True).data
 
 
-class CustomerCouponSerializer(serializers.ModelSerializer):
-    """
-    Sanitized public view for Shoppers with personalized eligibility checks.
-    """
+class CustomerCouponSerializer(serializers.ModelSerializer):    
     # Only dynamic, per-user fields need explicit definition:
     user_usage_count = serializers.SerializerMethodField()
     is_eligible = serializers.SerializerMethodField()

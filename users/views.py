@@ -33,11 +33,6 @@ from .throttles import AuthEmailThrottle, OTPSendThrottle
 
 
 class RegisterView(APIView):
-    """
-    Public endpoint: Registers new customer with is_verified=False
-    and triggers an OTP to their email
-    """
-
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'register'
@@ -64,10 +59,6 @@ class RegisterView(APIView):
 
 
 class VerifyOTPView(APIView):
-    """
-    Public endpoint: Validates OT against Redis.
-    If valid: marks user is verified and returns JWT tokens immediately.
-    """
 
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -129,12 +120,7 @@ class VerifyOTPView(APIView):
             status=status.HTTP_200_OK
         )
 
-class ResendOTPView(APIView):
-
-    """
-    Public endpoint: Dispatches  fresh OTP if the 60s cooldown has passed.
-    """
-
+class ResendOTPView(APIView):    
     permission_classes = [AllowAny]
     throttle_classes = [OTPSendThrottle]
     authentication_classes = []
@@ -177,11 +163,6 @@ class ResendOTPView(APIView):
 
 
 class LoginAPI(APIView):
-    """
-    Public endpoint: Authenticates customer credentials and returns JWT tokens.
-    Guards against unverified and blocked accounts
-    """
-
     permission_classes = [AllowAny]
     throttle_classes = [AuthEmailThrottle]
     authentication_classes = []
@@ -292,10 +273,6 @@ class LoginAPI(APIView):
 
 
 class ForgotPasswordView(APIView):
-    """
-    Public endpoint: Generates a 15-minutes reset token stored in Redis
-    and emails a reset link to the user
-    """
 
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -360,11 +337,7 @@ class ForgotPasswordView(APIView):
         )
 
 
-class ResetPasswordView(APIView):
-    """
-    public endpoint: Validates reset token against Redis and updates password.
-    """
-
+class ResetPasswordView(APIView):    
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'password_reset'
@@ -408,23 +381,12 @@ class ResetPasswordView(APIView):
             status=status.HTTP_200_OK
         )
 
-class ResetPasswordFormView(View):
-    """
-    Serves the HTML password reset form page.
-    The user arrives here by clicking the link in their password reset email.
-    Django renders the page — the page's JS then calls POST /api/v1/auth/reset-password.
-    When a real frontend (React/Vue) is built, just update FRONTEND_RESET_URL in .env.
-    """
+class ResetPasswordFormView(View):    
     def get(self, request):
         return render(request, "reset_password_form.html")
 
 
 class LogoutView(APIView):
-    """
-    Protected endpoint: Invalidated the user's refresh token via Redis blacklist.
-    Requires: Authorization Bearer <access_token> in header.
-    """
-
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -476,11 +438,6 @@ class LogoutView(APIView):
 
 
 class CustomTokenRefreshView(TokenRefreshView):
-    """
-    Public endpoint: Exchanges a valid refresh token for a new access token.
-    Security Check: Verifies against Redis to ensure the token hasn't been blacklisted via Logout.
-    """
-
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -539,11 +496,6 @@ class CustomTokenRefreshView(TokenRefreshView):
 
 
 class GoogleAuthView(APIView):
-    """
-    Public endpoint: Authenticates or registers a user via Google Single Sign-On (SSO).
-    Expects a signed Google ID Token from the client, verifies it cryptographically with Google,
-    and returns SimpleJWT access and refresh tokens.
-    """
 
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -652,11 +604,6 @@ class GoogleAuthView(APIView):
 
 
 class CustomerProfileView(APIView):
-    """
-    Protected endpoint: View and update authenticated customer profile.
-    Requires: Authorization Bearer <token>
-    """
-
     permission_classes = [IsCustomer]
 
     def get(self, request):
@@ -681,12 +628,6 @@ class CustomerProfileView(APIView):
         return self.put(request)
 
 class ChangePasswordView(APIView):
-    """
-    Protected endpoint: Allows logged-in customer to change password
-    after verifying their current (old) password.
-    Requires: Authorization Bearer <token>
-    """
-
     permission_classes = [IsCustomer]
 
     def put(self, request):
@@ -713,12 +654,6 @@ class ChangePasswordView(APIView):
         return self.put(request)
 
 class AddressListCreateView(APIView):
-    """
-    Protected endpoint: 
-    GET - List all shipping addresses for authenticated customer.
-    POST - Add a new shipping address.
-    """
-
     permission_classes = [IsCustomer]
 
     def get(self, request):
@@ -756,12 +691,6 @@ class AddressListCreateView(APIView):
 
 
 class AddressDetailView(APIView):
-    """
-    Protected endpoint:
-    PUT/PATCH -> Update an existing address.
-    DELETE    -> Remove an address.
-    """
-
     permission_classes = [IsCustomer]
 
     def put(self, request, pk):
@@ -797,10 +726,6 @@ class AddressDetailView(APIView):
 
 
 class SetDefaultAddressView(APIView):
-    """
-    Protected endpoint: 
-    PATCH - set a address as the primary checkout address.
-    """
 
     permission_classes = [IsCustomer]
 
@@ -823,16 +748,8 @@ class SetDefaultAddressView(APIView):
             },
             status=status.HTTP_200_OK,
         )
-
-
-
-#admin side
+    
 class AdminLoginAPI(APIView):
-    """
-    Public endpoint: Authenticates store administrators and isssues admin JWT tokens.
-    Rejects normal customers with 403 Forbidden
-    """
-
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -903,11 +820,6 @@ class AdminLoginAPI(APIView):
 
 
 class AdminCustomerListView(APIView):
-    """
-    Protected endpoint: 
-    GET -> Lists all registered customers sorted latest first,
-           with optional search (?search=) and pagination (?page=1).
-    """
 
     permission_classes = [IsAdmin]
 
@@ -927,11 +839,6 @@ class AdminCustomerListView(APIView):
         return paginator.get_paginated_response(serializer.data)
 
 class AdminCustomerDetailView(APIView):
-    """
-    Protected Admin endpoint:
-    GET -> Inspect full details of a single customer, including their saved addresses.
-    """
-
     permission_classes = [IsAdmin]
 
     def get(self, request, pk):
@@ -941,11 +848,6 @@ class AdminCustomerDetailView(APIView):
 
 
 class AdminCustomerStatusView(APIView):
-    """
-    Protected Admin endpoint:
-    PATCH -> Block (deactivate) or Unblock (activate) a customer account.
-    """
-
     permission_classes = [IsAdmin]
 
     def patch(self, request, pk):
@@ -975,10 +877,6 @@ class AdminCustomerStatusView(APIView):
 
 
 class CustomerProfileImageUploadView(APIView):
-    """
-    POST /api/v1/customer/profile/image
-    Uploads and validates a customer avatar image via Cloudinary and saves User.profile_image.
-    """
     permission_classes = [IsCustomer]
     parser_classes = [MultiPartParser, FormParser]
     throttle_classes = [ScopedRateThrottle]

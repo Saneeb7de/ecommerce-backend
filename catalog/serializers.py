@@ -5,12 +5,6 @@ from decimal import Decimal
 from .models import Category, Product, ProductVariant, Inventory, InventoryTransaction
 
 class CategorySerializer(serializers.ModelSerializer):
-    """
-    Flat category representaion.
-    Used in: Product Detail, Admin category list.
-    Shows parents name as a readable string instead of raw FK id. 
-    """
-
     parent_name = serializers.CharField(source='parent.name', read_only=True, default=None)
 
     class Meta:
@@ -42,17 +36,6 @@ class CategorySerializer(serializers.ModelSerializer):
         return value
 
 class CategoryTreeSerializer(serializers.ModelSerializer):
-    """
-    Recursive category tree.
-    Used in: Public category listing - shows nested children.
-
-    How recursion works here:
-    - 'children' is the related_name on te Category.parent ForiegnKey.
-    - We references  'self' (CategoryTreeSerializer itself) for nested children.
-    - many=True because one parent can have muny children.
-    - read_only=True because this is only for output, not input.
-    """
-
     children = serializers.SerializerMethodField()
 
     class Meta:
@@ -69,12 +52,6 @@ class CategoryTreeSerializer(serializers.ModelSerializer):
 # Inventory serializers
 
 class InventorySerializer(serializers.ModelSerializer):
-    """
-    Read-only stocks snapshot exposed inside variant detail.
-    Computed @property fields must be declared as SerializerMethodField
-    because they are not actual database columns.
-    """
-
     available_quantity = serializers.SerializerMethodField()
     is_in_stock = serializers.SerializerMethodField()
     is_low_stock = serializers.SerializerMethodField()
@@ -94,11 +71,6 @@ class InventorySerializer(serializers.ModelSerializer):
         return obj.is_low_stock
 
 class InventoryTransactionSerializer(serializers.ModelSerializer):
-    """
-    Read-only immutable ledger entry.
-    Admins can VIEW but never create/edit/delete via API.
-    'inventory' is shown as the variant SKU for readability
-    """
     variant_sku = serializers.CharField(source='inventory.variant.sku', read_only=True)
 
     class Meta:
@@ -109,12 +81,6 @@ class InventoryTransactionSerializer(serializers.ModelSerializer):
 
 # product variant serializers
 class ProductVariantSerializer(serializers.ModelSerializer):
-    """
-    Full variant detail including live inventory.
-    Used in: Product detail page (customer + admin).
-    effectivr_price is a @property - exposed via SerializerMethodField.
-    """
-
     effective_price = serializers.SerializerMethodField()
     inventory = InventorySerializer(read_only=True)
 
@@ -128,22 +94,11 @@ class ProductVariantSerializer(serializers.ModelSerializer):
 
 
 class ProductVariantWriteSerializer(serializers.ModelSerializer):
-    """
-    Used by Admin when CREATING or UPDATING a variant.
-    Applies the clean() validation from the model (sale_price <= regular_price).
-    Does NOT include inventory (inventory is managed seperately). 
-    """
-
     class Meta:
         model = ProductVariant
         fields = ['sku', 'variant_name', 'attributes', 'regular_price', 'sale_price', 'is_active']
 
     def validate(self, data):
-        """
-        Run model-level clean() to enforce sale_price <= regular_price.
-        We call it manually here because DRF doesn't auto-call model.clean()
-        """
-
         sale_price = data.get('sale_price')
         regular_price = data.get('regular_price')
 
@@ -167,14 +122,6 @@ class ProductVariantWriteSerializer(serializers.ModelSerializer):
 
 # product serializer
 class ProductListSerializer(serializers.ModelSerializer):
-    """
-    COMPACT product card - used for listing pages (customer-facing).
-    Shows only what a product card on a shop page needs:
-    name, slug, brand, image, cheapest effective price, in-stock status.
-    
-    Why cheapest price? A product like "iphone 18 pro" shows the range
-    "Starting from  ₹179,900" - we find the cheapestactive variant.
-    """
 
     category_name = serializers.CharField(source='category.name', read_only=True)
     starting_price = serializers.SerializerMethodField()
@@ -201,10 +148,6 @@ class ProductListSerializer(serializers.ModelSerializer):
 
 
 class ProductDetailSerializer(serializers.ModelSerializer):
-    """
-    FULL product detail - used for the product detail page (customer-facing).
-    Includes all variants with their inventory snapshots.
-    """
     category = CategorySerializer(read_only=True)  # <-- Keeps it lightweight & fast
     variants = serializers.SerializerMethodField()
     class Meta:
@@ -217,31 +160,12 @@ class ProductDetailSerializer(serializers.ModelSerializer):
 
 
 class ProductCreateUpdateSerializer(serializers.ModelSerializer):
-    """
-    Admin: CRAETE or UPDATE a product.
-
-    Photo validaion rule (enforced at API layer, not db layer):
-    - primary_image is always required (enforced by the model - nonull=True).
-    - gallery_image must have at least2 items.
-    - Together: 1 primary + 2 gallery = minimum 3 photos total.
-
-    Why serializer and not model? Because if we enforced this in the DB
-    constraint, there would be a chicken-and-egg problem:
-    we can't save the product to get a PK before we save photos,
-    but photos need the product PK as a FK. with URLS in JSONField,
-    we can validate count at serializer time, before save
-    """
-
     class Meta:
         model = Product
         fields = ['name', 'category', 'brand', 'short_description', 'description', 'primary_image', 'gallery_images', 'is_featured', 'is_published', 'is_deleted']
         validators = []
 
     def validate_gallery_images(self, value):
-        """
-        Individual field validator for gallery_images.
-        DRF calls validate_<field_name>() automatically.
-        """
         if not isinstance(value, list):
             raise serializers.ValidationError("gallery images must be a JSON array of URL strings.")
         if len(value) < 2:
@@ -287,10 +211,6 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
         return data
 
 class AdminProductDetailSerializer(serializers.ModelSerializer):
-    """
-    Admin-only full product view — includes is_deleted, all variants, all fields.
-    Used for GET .../admin/products/<id>.
-    """
     category = CategorySerializer(read_only=True)
     variants = ProductVariantSerializer(many=True, read_only=True)
 

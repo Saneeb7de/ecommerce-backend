@@ -8,7 +8,6 @@ razorpay_client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZOR
 MAX_PG_BIGINT = 9223372036854775807
 
 def _order_lookup(identifier):
-        """Returns a safe ORM lookup dict by primary key (bounded to PG bigint) or order_number."""
         id_str = str(identifier).strip()
         if id_str.isdigit() and int(id_str) <= MAX_PG_BIGINT:
             return {"id": int(id_str)}

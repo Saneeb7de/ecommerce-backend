@@ -6,17 +6,10 @@ from django.template.loader import render_to_string
 
 from .tasks import send_email_async
 
-def generate_otp():
-    """
-    Generates a secure 6 digit numerical string.
-    """
+def generate_otp():    
     return str(random.randint(100000, 999999))
 
-def send_otp_via_email(email):
-    """
-    Checks the 60s cooldown, generates OTP, saves to Redis, and sends email.
-    Returns: (success: bool, message: str)
-    """
+def send_otp_via_email(email):    
     cooldown_key = f"otp_cooldown:{email}"
 
     # 1. Check if user is in cooldown period
@@ -61,10 +54,7 @@ def send_otp_via_email(email):
 
     return True, "OTP sent successfully to your email"
 
-def verify_otp_code(email, submitted_otp):
-    """
-    Verifies submitted OTP against Redis with brute-force protection (max 3 attempts).
-    """
+def verify_otp_code(email, submitted_otp):    
     otp_key = f"otp:{email}"
     attempts_key = f"otp_attempts:{email}"
     cached_otp = cache.get(otp_key)

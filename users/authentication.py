@@ -4,11 +4,6 @@ from rest_framework_simplejwt.exceptions import InvalidToken
 
 
 class RedisBlacklistJWTAuthentication(JWTAuthentication):
-    """
-    Extends SimpleJWT authentication to reject access tokens
-    that were invalidated in Redis during logout.
-    """
-
     def get_validated_token(self, raw_token):
         validated_token = super().get_validated_token(raw_token)
         jti = validated_token.get("jti")

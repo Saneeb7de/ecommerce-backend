@@ -3,10 +3,6 @@ from .models import Order, OrderItem, PaymentTransaction, OrderTrackingMilestone
 
 
 class OrderItemInline(admin.TabularInline):
-    """
-    Renders frozen line items inside the Order view.
-    Read-only to preserve historical financial integrity.
-    """
     model = OrderItem
     extra = 0
     can_delete = False
@@ -29,7 +25,6 @@ class OrderItemInline(admin.TabularInline):
 
 
 class OrderTrackingMilestoneInline(admin.TabularInline):
-    """Shows chronological delivery and status timeline."""
     model = OrderTrackingMilestone
     extra = 1
     readonly_fields = ('timestamp',)
@@ -37,7 +32,6 @@ class OrderTrackingMilestoneInline(admin.TabularInline):
 
 
 class PaymentTransactionInline(admin.TabularInline):
-    """Audit log of all payment attempts (Razorpay, COD, Wallet)."""
     model = PaymentTransaction
     extra = 0
     can_delete = False

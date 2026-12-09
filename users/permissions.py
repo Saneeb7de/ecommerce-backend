@@ -1,10 +1,6 @@
 from rest_framework.permissions import BasePermission
 
 class IsCustomer(BasePermission):
-    """
-    Allows access only to authenticated users with role = CUSTOMER.
-    Blocked customers (is_active=False) are automatically denied.
-    """
 
     def has_permission(self, request, view):
         return (
@@ -14,10 +10,7 @@ class IsCustomer(BasePermission):
             request.user.is_active
         )
 
-class IsAdmin(BasePermission):
-    """
-    Allows access only to authenticated users with role = ADMIN.
-    """
+class IsAdmin(BasePermission):    
     def has_permission(self, request, view):
         return (
             request.user and

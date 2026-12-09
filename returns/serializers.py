@@ -29,7 +29,6 @@ class AdminReturnModerateSerializer(serializers.Serializer):
 
 
 class AdminReturnRequestListSerializer(serializers.ModelSerializer):
-    """Lightweight serializer for Admin Return Queue."""
     order_id = serializers.IntegerField(source='order.id', read_only=True)
     order_number = serializers.CharField(source='order.order_number', read_only=True)
     customer_email = serializers.EmailField(source='user.email', read_only=True)
@@ -48,7 +47,6 @@ class AdminReturnRequestListSerializer(serializers.ModelSerializer):
 
 
 class AdminReturnRequestDetailSerializer(serializers.ModelSerializer):
-    """Comprehensive serializer for Admin to inspect return claims with full order context."""
     order_id = serializers.IntegerField(source='order.id', read_only=True)
     order_number = serializers.CharField(source='order.order_number', read_only=True)
     customer_email = serializers.EmailField(source='user.email', read_only=True)

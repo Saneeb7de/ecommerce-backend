@@ -4,9 +4,6 @@ from .models import User, Address
 
 
 class AddressInline(admin.StackedInline):
-    """
-    Shows a customer's saved shipping addresses directly inside their User admin page!
-    """
     model = Address
     extra = 0
     fields = (
@@ -25,9 +22,6 @@ class AddressInline(admin.StackedInline):
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    """
-    Admin configuration for Custom User Model (Email-based authentication).
-    """
     ordering = ("-created_at",)
     list_display = (
         "email",
@@ -79,9 +73,6 @@ class UserAdmin(BaseUserAdmin):
 
 @admin.register(Address)
 class AddressAdmin(admin.ModelAdmin):
-    """
-    Dedicated Address Management in Django Admin.
-    """
     ordering = ("-created_at",)
     list_display = (
         "recipient_name",

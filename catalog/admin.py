@@ -12,7 +12,6 @@ class CategoryAdmin(admin.ModelAdmin):
 
 
 class ProductVariantInline(admin.TabularInline):
-    """Allows adding/editing variants directly from the Product form."""
     model = ProductVariant
     extra = 1
     fields = ('sku', 'variant_name', 'regular_price', 'sale_price', 'is_active')
@@ -38,7 +37,6 @@ class ProductAdmin(admin.ModelAdmin):
 
 
 class InventoryInline(admin.StackedInline):
-    """Displays inventory directly inside the Product Variant admin."""
     model = Inventory
     can_delete = False
     readonly_fields = ('available_quantity', 'is_in_stock', 'is_low_stock', 'updated_at')
@@ -86,12 +84,7 @@ class InventoryAdmin(admin.ModelAdmin):
 
 
 @admin.register(InventoryTransaction)
-class InventoryTransactionAdmin(admin.ModelAdmin):
-    """
-    STRICTLY READ-ONLY AUDIT LEDGER.
-    In fintech and inventory accounting, transactions are an immutable event log.
-    No human or admin can edit, delete, or create manual records through the admin panel.
-    """
+class InventoryTransactionAdmin(admin.ModelAdmin):    
     list_display = (
         'created_at',
         'inventory',
@@ -106,13 +99,10 @@ class InventoryTransactionAdmin(admin.ModelAdmin):
 
     # --- Immutability Rules ---
     def has_add_permission(self, request):
-        """Prevent manually creating transactions in admin (must be triggered by business logic)."""
         return False
 
     def has_change_permission(self, request, obj=None):
-        """Prevent editing past ledger records."""
         return False
 
     def has_delete_permission(self, request, obj=None):
-        """Prevent tampering or deleting audit trail entries."""
         return False

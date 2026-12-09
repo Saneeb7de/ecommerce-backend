@@ -5,10 +5,6 @@ from django.contrib.auth.password_validation import validate_password # for pass
 
 
 def validate_person_name(value):
-    """
-    Validates that a name contains real letters and no digits or symbols.
-    Allows spaces, hyphens, and apostrophes (e.g. 'Mary-Jane O'Connor').
-    """
     clean_value = value.strip()
     if len(clean_value) < 2:
         raise serializers.ValidationError("Name must be at least 2 characters long.")
@@ -128,19 +124,12 @@ class AddressSerializer(serializers.ModelSerializer):
 
 
 #admin serializers
-class AdminCustomerListSerializer(serializers.ModelSerializer):
-    """
-    Serializer for admin customer directory list.
-    """
-
+class AdminCustomerListSerializer(serializers.ModelSerializer):    
     class Meta:
         model = User
         fields = ["id", "name", "email", "phone_number", "is_verified", "is_active", "sso_provider", "is_sso_verified", "created_at"]
 
-class AdminCustomerDetailSerializer(serializers.ModelSerializer):
-    """
-    Detailed customer inspection for Admin, including their saved addresses.
-    """
+class AdminCustomerDetailSerializer(serializers.ModelSerializer):    
 
     addresses = AddressSerializer(many=True, read_only=True)
 
@@ -151,8 +140,5 @@ class AdminCustomerDetailSerializer(serializers.ModelSerializer):
 
 
 class GoogleAuthSerializer(serializers.Serializer):
-    """
-    Validates incoming Google ID Token from Frontend / Mobile client.
-    """
-
+    
     id_token = serializers.CharField(required=True, trim_whitespace=True)

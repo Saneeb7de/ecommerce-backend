@@ -6,13 +6,6 @@ from catalog.models import Product, ProductVariant
 
 
 class CartItemSerializer(serializers.ModelSerializer):
-    """
-    Renders full details of an item in the cart:
-    - Live effective price (reflects active sale discounts automatically)
-    - Line subtotal (unit_price * quantity)
-    - Live warehouse stock check (alerts frontend if an item went out of stock)
-    """
-
     variant_id = serializers.IntegerField(source='variant.id', read_only=True)
     sku = serializers.CharField(source='variant.sku', read_only=True)
     variant_name = serializers.CharField(source='variant.variant_name', read_only=True)
@@ -53,12 +46,6 @@ class CartItemSerializer(serializers.ModelSerializer):
         return 0
 
 class CartSerializer(serializers.ModelSerializer):
-    """
-    Full cart representation:
-    - List of nested items
-    - Total items count
-    - Computed subtotal across all items
-    """
     items = CartItemSerializer(many=True, read_only=True)
     total_items = serializers.IntegerField(read_only=True)
     subtotal = serializers.SerializerMethodField()
@@ -74,11 +61,6 @@ class CartSerializer(serializers.ModelSerializer):
 
 
 class AddToCartSerializer(serializers.Serializer):
-    """
-    Validates adding an item to the shopping bag.
-    Enforces live warehouse stock check before allowing the item to be added.
-    """
-
     variant_id = serializers.IntegerField(required=False)
     quantity = serializers.IntegerField(default=1, min_value=1)
 
@@ -113,10 +95,6 @@ class AddToCartSerializer(serializers.Serializer):
 
 
 class UpdateCartItemQuantitySerializer(serializers.Serializer):
-    """
-    Validates updating line item quantity (+ / -).
-    """
-
     quantity = serializers.IntegerField(min_value=1)
 
     def validate_quantity(self, value):
@@ -126,11 +104,6 @@ class UpdateCartItemQuantitySerializer(serializers.Serializer):
 
 
 class WishlistItemSerializer(serializers.ModelSerializer):
-    """
-    Renders customer's saved bookmark:
-    Includes product image, title, slug, brand, category, and live stock indicator.
-    """
-
     product_id = serializers.IntegerField(source='product.id', read_only=True)
     product_name = serializers.CharField(source='product.name', read_only=True)
     product_slug = serializers.CharField(source='product.slug', read_only=True)
@@ -157,10 +130,6 @@ class WishlistItemSerializer(serializers.ModelSerializer):
 
 
 class WishlistToggleSerializer(serializers.Serializer):
-    """
-    Validates bookmark toggle request.
-    """
-
     product_id = serializers.IntegerField(required=False)
 
     def validate(self, data):

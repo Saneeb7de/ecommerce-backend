@@ -9,18 +9,12 @@ from decimal import ROUND_HALF_UP
 
 
 def generate_order_number():
-    """Generates unique, human-readable order number: ORD-YYYYMMDD-XXXXXX"""
     data_str = timezone.now().strftime('%Y%m%d')
     random_str = uuid.uuid4().hex[:6].upper()
     return f"ORD-{data_str}-{random_str}"
 
 #order model
 class Order(models.Model):
-    """
-    Master Order Entity.
-    Tracks financial breakdown, frozen delivery address, and fulfillment address lifecycle.
-    """
-
     class OrderStatus(models.TextChoices):
         PENDING = 'PENDING', 'Pending Payment'
         CONFIRMED = 'CONFIRMED', 'Confirmed'
@@ -108,11 +102,6 @@ class Order(models.Model):
         return new_status in allowed
 
 class OrderItem(models.Model):
-    """
-    Individual line items attached to an Order.
-    Includes anti-tamper snapshots to preserve historical purchase integrity.
-    """
-
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='items')
     variant = models.ForeignKey('catalog.ProductVariant', on_delete=models.SET_NULL, null=True, blank=True, related_name='order_items')
     # ── Snapshots ──
@@ -135,11 +124,6 @@ class OrderItem(models.Model):
 
 
 class PaymentTransaction(models.Model):
-    """
-    Audit log for payment attempts (supports Razorpay and COD).
-    Allow retrying failed payments without duplicate the parent Order. 
-    """
-
     class TransactionStatus(models.TextChoices):
         INITIATED = 'INITIATED', 'Initiated'
         SUCCESS = 'SUCCESS', 'Success'
@@ -170,10 +154,7 @@ class PaymentTransaction(models.Model):
         return f"Payment {self.id} for {self.order.order_number} - {self.status}"
 
 
-class OrderTrackingMilestone(models.Model):
-    """
-    Timeline tracking: records the chronological progress of an order.
-    """
+class OrderTrackingMilestone(models.Model):    
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='milestones')
     status = models.CharField(max_length=30, choices=Order.OrderStatus.choices)
     notes = models.CharField(max_length=100, blank=True, null=True)

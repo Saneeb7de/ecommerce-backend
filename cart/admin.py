@@ -31,9 +31,6 @@ class CartAdmin(admin.ModelAdmin):
 
 @admin.register(Wishlist)
 class WishlistAdmin(admin.ModelAdmin):
-    """
-    Admin configuration for customer wishlists.
-    """
     list_display = ['id', 'user_email', 'product_name', 'created_at']
     search_fields = ['user__email', 'product__name']
     list_filter = ['created_at']

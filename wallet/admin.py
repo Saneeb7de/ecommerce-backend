@@ -3,7 +3,6 @@ from django.contrib import admin
 from wallet.models import Wallet, WalletTransaction
 
 class WalletTransactionInline(admin.TabularInline):
-    """Immutable audit trail of credit/debit movements."""
     model = WalletTransaction
     extra = 0
     can_delete = False

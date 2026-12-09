@@ -4,11 +4,6 @@ from django.db import models
 from rest_framework.exceptions import ValidationError
 
 class Wallet(models.Model):
-    """
-    Customer In-App Store Wallet.
-    Supports atomic credits (returns/refunds/top-ups) and debits (order payments).
-    """
-
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='wallet')
     balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     is_active = models.BooleanField(default=True)
@@ -24,7 +19,6 @@ class Wallet(models.Model):
         return f"Wallet ({self.user.email}) - ₹{self.balance}"
 
     def credit(self, amount, source, description='', reference_id=''):
-        """ Atomically credits money to wallet and records an immutable ledger entry."""
 
         if amount <= 0:
             raise ValidationError("Credit amount must be greater than zero.")
@@ -43,7 +37,6 @@ class Wallet(models.Model):
         )
 
     def debit(self, amount, source, description='', reference_id=''):
-        """Atomically debits money from wallet to pay for an order."""
         if amount <= 0:
             raise ValidationError("Debit amount must be greater than zero")
         if not self.is_active:
@@ -63,7 +56,6 @@ class Wallet(models.Model):
         )
 
 class WalletTransaction(models.Model):
-    """Double entry immutable audit ledger for every wallet movement."""
     class TransactionType(models.TextChoices):
         CREDIT = 'CREDIT', 'Credit (+)'
         DEBIT = 'DEBIT', 'Debit (-)'

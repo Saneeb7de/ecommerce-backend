@@ -7,10 +7,6 @@ logger = logging.getLogger(__name__)
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=10)
 def send_email_async(self, subject, message, recipient_list, from_email=None, html_message=None):
-    """
-    Celery background task: Sends email asynchronously with auto-retry.
-    If Gmail has a temporary network hiccup, it automatically retries up to 3 times.
-    """
     try:
         from_email = from_email or settings.DEFAULT_FROM_EMAIL
         send_mail(

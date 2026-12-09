@@ -10,10 +10,6 @@ from .serializers import CartSerializer, CartItemSerializer, AddToCartSerializer
 from catalog.utils import release_redis_stock, check_and_reserve_redis_stock
 
 class CartDetailView(APIView):
-    """
-    GET    /api/v1/cart -> Returns customer's active shopping cart summary.
-    DELETE /api/v1/cart -> Clears all items from the customer's cart.
-    """
     permission_classes = [IsCustomer]
 
     def get(self, request):
@@ -216,10 +212,7 @@ class CartItemDetailView(APIView):
         )
 
 
-class WishlistListView(APIView):
-    """
-    GET /api/v1/wishlist -> Returns customer's bookmarked products.
-    """
+class WishlistListView(APIView):    
     permission_classes = [IsCustomer]
 
     def get(self, request):
@@ -240,11 +233,7 @@ class WishlistListView(APIView):
         )
 
 
-class WishlistToggleView(APIView):
-    """
-    POST /api/v1/wishlist/toggle
-    Atomic toggle: Adds product to wishlist if not bookmarked; removes it if already bookmarked.
-    """
+class WishlistToggleView(APIView):    
     permission_classes = [IsCustomer]
 
     def post(self, request):
